@@ -44,9 +44,6 @@ internal static unsafe partial class Libc
     [LibraryImport(Library, EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int Rename(string source, string destination);
 
-    [LibraryImport(Library, EntryPoint = "link", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    public static partial int Link(string source, string destination);
-
     [LibraryImport(Library, EntryPoint = "getcwd", SetLastError = true)]
     public static partial byte* GetCurrentDirectory(byte* buffer, nuint size);
 

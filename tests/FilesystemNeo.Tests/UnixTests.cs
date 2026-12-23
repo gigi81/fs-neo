@@ -111,12 +111,12 @@ public class UnixTests : FilesystemTest
     }
 
     [Test]
+    [NotInParallel] // The other tests open and close descriptors of the same process.
     public async Task Descriptors_are_not_leaked()
     {
         await Temp.SubDirectory("dir").Create();
         await Write(Temp.File("a"), "x");
 
-        // More than the usual limits. Without the finalizers' help, a leak would exhaust them or at least show up below.
         var before = await CountDescriptors();
         for (var i = 0; i < 300; i++)
         {
@@ -126,7 +126,7 @@ public class UnixTests : FilesystemTest
             await FluentActions.Awaiting(() => Temp.File("dir").OpenRead()).Should().ThrowAsync<FileSystemException>();
         }
 
-        (await CountDescriptors()).Should().BeLessThan(before + 200);
+        (await CountDescriptors()).Should().BeLessThan(before + 50);
     }
 
     private static async Task<int> CountDescriptors() =>

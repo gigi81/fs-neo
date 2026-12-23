@@ -169,7 +169,7 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         if (!overwrite && (error == Errno.EINVAL || error == _constants.ENOTSUP || error == _constants.ENOSYS))
         {
             // Not supported by this filesystem, or a genuinely invalid request that is going to fail again.
-            error = isDirectory ? RenameDirectoryNoReplace(source, destination) : LinkAndUnlink(source, destination);
+            error = isDirectory ? RenameDirectoryNoReplace(source, destination) : RenameFileNoReplace(source, destination);
         }
 
         if (error == 0)
@@ -323,11 +323,29 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         }
     }
 
-    private static int LinkAndUnlink(string source, string destination)
+    /// <summary>
+    /// Reserves the destination with an empty file, which fails if there is one already, and then replaces that.
+    /// Unlike creating a hard link, this works on any filesystem.
+    /// </summary>
+    private int RenameFileNoReplace(string source, string destination)
     {
-        // Creating a link never replaces an existing file.
-        var error = Check(Libc.Link(source, destination));
-        return error != 0 ? error : Check(Libc.Unlink(source));
+        var fd = Open(
+            destination,
+            UnixConstants.WriteOnly | _constants.Create | _constants.Exclusive | _constants.CloseOnExec,
+            DefaultFileMode);
+        if (fd == -1)
+        {
+            return Marshal.GetLastPInvokeError();
+        }
+
+        _ = Libc.Close(fd);
+        var error = Check(Libc.Rename(source, destination));
+        if (error != 0)
+        {
+            _ = Libc.Unlink(destination);
+        }
+
+        return error;
     }
 
     private int RenameDirectoryNoReplace(string source, string destination) =>
