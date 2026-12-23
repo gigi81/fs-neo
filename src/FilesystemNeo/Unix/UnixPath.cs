@@ -32,6 +32,10 @@ internal static class UnixPath
         return "/" + string.Join('/', components);
     }
 
+    public static (string? Root, string[] Names) Split(string path) => (
+        path.StartsWith('/') ? Root : null,
+        path.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(name => name != ".").ToArray());
+
     public static string? GetParent(string path) => path == Root ? null : path[..Math.Max(1, path.LastIndexOf('/'))];
 
     public static string GetName(string path) => path == Root ? path : path[(path.LastIndexOf('/') + 1)..];

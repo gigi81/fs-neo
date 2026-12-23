@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Runtime.InteropServices;
+using System.Text;
 using FilesystemNeo.Abstractions;
 using FilesystemNeo.Native;
 using FilesystemNeo.Unix;
@@ -7,7 +8,7 @@ using FilesystemNeo.Unix;
 namespace FilesystemNeo;
 
 /// <summary>What Linux and macOS have in common, which is almost everything except the ABI.</summary>
-public abstract unsafe class UnixFilesystem : BaseFilesystem
+public abstract unsafe class UnixFilesystem : OsFilesystem
 {
     // Restricted further by the umask of the process.
     private const uint DefaultFileMode = 0x1B6; // 0666
@@ -51,6 +52,8 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
 
     internal override string ResolvePath(string path) => UnixPath.Resolve(path, GetCurrentDirectory);
 
+    internal override (string? Root, string[] Names) Split(string path) => UnixPath.Split(path);
+
     internal override string? GetParentPath(string path) => UnixPath.GetParent(path);
 
     internal override string GetName(string path) => UnixPath.GetName(path);
@@ -86,6 +89,28 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
     internal override IReadOnlyList<string> GetRootPaths() => [UnixPath.Root];
 
     internal override EntryStat? Stat(string path, bool followLinks) => StatPath(path, followLinks)?.ToEntryStat();
+
+    internal override string? ReadLink(string path)
+    {
+        for (var size = 1024; ; size *= 2)
+        {
+            var buffer = new byte[size];
+            fixed (byte* pointer = buffer)
+            {
+                var length = Libc.ReadLink(path, pointer, (nuint)size);
+                if (length < 0)
+                {
+                    return null;
+                }
+
+                // Nothing tells whether it was truncated.
+                if (length < size)
+                {
+                    return Encoding.UTF8.GetString(buffer, 0, (int)length);
+                }
+            }
+        }
+    }
 
     internal UnixStat StatOpenFile(DescriptorHandle handle, string path) =>
         TryStat(out var stat, null, handle, followLinks: true) ? stat : throw LastError(path);
@@ -173,6 +198,10 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
                 }
 
                 CopyContent(input, output, cancellationToken);
+                if (output.CanSeek)
+                {
+                    CopyTimes(sourceStat, output);
+                }
             }
         }
         catch when (created)
@@ -205,6 +234,12 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
             CopyFile(source, destination, overwrite, cancellationToken);
             DeleteFile(source);
             return;
+        }
+
+        if (error == _constants.ENOTEMPTY && !isDirectory)
+        {
+            // What Linux returns if the destination is a directory that contains the source.
+            throw IsADirectory(destination);
         }
 
         throw NativeError(error, MapError(error) is FileSystemError.NotFound or FileSystemError.DifferentVolume ? source : destination);
@@ -287,7 +322,9 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         }
 
         var error = Marshal.GetLastPInvokeError();
-        return error is Errno.ENOENT or Errno.ENOTDIR || error == _constants.ELOOP ? null : throw NativeError(error, path);
+
+        // EBADF is for the entries of /dev/fd, which disappear when the descriptor is closed.
+        return error is Errno.ENOENT or Errno.ENOTDIR or Errno.EBADF || error == _constants.ELOOP ? null : throw NativeError(error, path);
     }
 
     /// <param name="path">The path.</param>
@@ -333,6 +370,24 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         {
             handle.Dispose();
             throw;
+        }
+    }
+
+    private static void CopyTimes(UnixStat source, UnixFile destination)
+    {
+        var accessed = source.Accessed - DateTimeOffset.UnixEpoch;
+        var modified = source.Modified - DateTimeOffset.UnixEpoch;
+        var times = stackalloc long[4];
+        (times[0], times[1]) = ToTimeSpec(accessed);
+        (times[2], times[3]) = ToTimeSpec(modified);
+
+        // Not all filesystems support it, and the copy is good anyway.
+        _ = Libc.SetTimes(destination.Handle, times);
+
+        static (long Seconds, long Nanoseconds) ToTimeSpec(TimeSpan time)
+        {
+            var seconds = (long)Math.Floor((decimal)time.Ticks / TimeSpan.TicksPerSecond);
+            return (seconds, (time.Ticks - (seconds * TimeSpan.TicksPerSecond)) * 100);
         }
     }
 

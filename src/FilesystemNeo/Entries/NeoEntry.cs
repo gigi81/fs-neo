@@ -14,10 +14,10 @@ internal abstract class NeoEntry(BaseFilesystem fileSystem, string path) : IFile
     public IDirectory? Parent => FileSystem.GetParentPath(Path) is { } parent ? new NeoDirectory(FileSystem, parent) : null;
 
     public ValueTask<bool> Exists(CancellationToken cancellationToken = default) =>
-        new(Task.Run(CheckExists, cancellationToken));
+        FileSystem.Run(CheckExists, cancellationToken);
 
     public ValueTask<FileSystemEntryInfo> GetInfo(CancellationToken cancellationToken = default) =>
-        new(Task.Run(ReadInfo, cancellationToken));
+        FileSystem.Run(ReadInfo, cancellationToken);
 
     public override string ToString() => Path;
 

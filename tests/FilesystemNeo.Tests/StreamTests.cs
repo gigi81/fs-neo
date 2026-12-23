@@ -2,7 +2,10 @@ using FilesystemNeo.Abstractions;
 
 namespace FilesystemNeo.Tests;
 
-public class StreamTests : FilesystemTest
+[Arguments(FilesystemKind.Native)]
+[Arguments(FilesystemKind.InMemory)]
+[Arguments(FilesystemKind.Overlay)]
+public class StreamTests(FilesystemKind kind) : FilesystemTest(kind)
 {
     private IFile File => Temp.File("file.txt");
 

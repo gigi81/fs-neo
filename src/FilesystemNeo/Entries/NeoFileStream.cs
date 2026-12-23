@@ -152,9 +152,7 @@ internal sealed class NeoFileStream(NativeFile file, OpenMode mode) : Stream
         if (!_disposed)
         {
             _disposed = true;
-
-            // Closing can block, notably on network filesystems.
-            await Task.Run(file.Dispose).ConfigureAwait(false);
+            await file.DisposeAsync().ConfigureAwait(false);
         }
 
         await base.DisposeAsync().ConfigureAwait(false);

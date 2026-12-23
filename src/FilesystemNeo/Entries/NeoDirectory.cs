@@ -14,28 +14,28 @@ internal sealed class NeoDirectory(BaseFilesystem fileSystem, string path) : Neo
     public IDirectory SubDirectory(string name) => new NeoDirectory(FileSystem, GetChildPath(name));
 
     public Task Create(CancellationToken cancellationToken = default) =>
-        Task.Run(() => FileSystem.CreateDirectory(Path), cancellationToken);
+        FileSystem.Run(() => FileSystem.CreateDirectory(Path), cancellationToken);
 
     public Task Delete(bool recursive = false, CancellationToken cancellationToken = default)
     {
         ThrowIfRoot();
-        return Task.Run(() => FileSystem.DeleteDirectory(Path, recursive, cancellationToken), cancellationToken);
+        return FileSystem.Run(() => FileSystem.DeleteDirectory(Path, recursive, cancellationToken), cancellationToken);
     }
 
     public Task MoveTo(IDirectory destination, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ThrowIfRoot();
-        if (destination is not NeoDirectory)
+        if (destination is not NeoDirectory directory || !FileSystem.HasSameFilesAs(directory.FileSystem))
         {
-            throw new NotSupportedException("A directory cannot be moved to a different filesystem implementation.");
+            throw new NotSupportedException("A directory cannot be moved to a different filesystem.");
         }
 
-        return Task.Run(() => Move(destination.Path, cancellationToken), cancellationToken);
+        return FileSystem.Run(() => Move(destination.Path, cancellationToken), cancellationToken);
     }
 
     public ValueTask<long> Size(CancellationToken cancellationToken = default) =>
-        new(Task.Run(() => MeasureSize(cancellationToken), cancellationToken));
+        FileSystem.Run(() => MeasureSize(cancellationToken), cancellationToken);
 
     public async IAsyncEnumerable<IFile> GetFiles([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -61,11 +61,11 @@ internal sealed class NeoDirectory(BaseFilesystem fileSystem, string path) : Neo
 
     public async IAsyncEnumerable<IFileSystemEntry> GetEntries([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        using var reader = await Task.Run(() => FileSystem.OpenDirectory(Path), cancellationToken).ConfigureAwait(false);
+        using var reader = await FileSystem.Run(() => FileSystem.OpenDirectory(Path), cancellationToken).ConfigureAwait(false);
         List<IFileSystemEntry> batch;
         do
         {
-            batch = await Task.Run(() => ReadBatch(reader), cancellationToken).ConfigureAwait(false);
+            batch = await FileSystem.Run(() => ReadBatch(reader), cancellationToken).ConfigureAwait(false);
             foreach (var entry in batch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -131,6 +131,11 @@ internal sealed class NeoDirectory(BaseFilesystem fileSystem, string path) : Neo
         if (!IsExpected(stat.Kind))
         {
             throw Unexpected();
+        }
+
+        if (destination == Path)
+        {
+            throw BaseFilesystem.AlreadyExists(destination);
         }
 
         FileSystem.Move(Path, destination, isDirectory: true, overwrite: false, cancellationToken);

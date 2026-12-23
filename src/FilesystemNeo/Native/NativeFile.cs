@@ -1,7 +1,7 @@
 namespace FilesystemNeo.Native;
 
 /// <summary>An open file. Offsets are ignored by files that are not seekable or were opened for appending.</summary>
-internal abstract class NativeFile : IDisposable
+internal abstract class NativeFile : IDisposable, IAsyncDisposable
 {
     public abstract bool CanSeek { get; }
 
@@ -18,4 +18,7 @@ internal abstract class NativeFile : IDisposable
     public abstract ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, long offset, CancellationToken cancellationToken);
 
     public abstract void Dispose();
+
+    // Closing can block, notably on network filesystems.
+    public virtual ValueTask DisposeAsync() => new(Task.Run(Dispose));
 }

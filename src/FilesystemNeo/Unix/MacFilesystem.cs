@@ -42,6 +42,9 @@ public sealed unsafe partial class MacFilesystem : UnixFilesystem
         }
     }
 
+    // Volumes can be configured to be case-sensitive, but almost none is.
+    internal override StringComparer NameComparer => StringComparer.OrdinalIgnoreCase;
+
     private protected override int Open(string path, int flags, uint mode) =>
         IsArm64 ? Native.OpenArm64(path, flags, 0, 0, 0, 0, 0, 0, mode) : Native.OpenX64(path, flags, mode);
 

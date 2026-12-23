@@ -2,7 +2,10 @@ using FilesystemNeo.Abstractions;
 
 namespace FilesystemNeo.Tests;
 
-public class DirectoryTests : FilesystemTest
+[Arguments(FilesystemKind.Native)]
+[Arguments(FilesystemKind.InMemory)]
+[Arguments(FilesystemKind.Overlay)]
+public class DirectoryTests(FilesystemKind kind) : FilesystemTest(kind)
 {
     private IDirectory Directory => Temp.SubDirectory("dir");
 
@@ -133,6 +136,7 @@ public class DirectoryTests : FilesystemTest
         await Directory.Create();
         await Temp.SubDirectory("destination").Create();
         await ShouldFail(() => Directory.MoveTo(Temp.SubDirectory("destination")), FileSystemError.AlreadyExists);
+        await ShouldFail(() => Directory.MoveTo(Directory), FileSystemError.AlreadyExists);
         (await Directory.Exists()).Should().BeTrue();
     }
 

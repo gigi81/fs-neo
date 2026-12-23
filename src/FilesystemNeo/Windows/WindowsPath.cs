@@ -15,6 +15,13 @@ internal static class WindowsPath
             : fullPath[..rootLength] + fullPath[rootLength..].Trim('\\');
     }
 
+    /// <param name="path">A canonical path: relative ones are not supported.</param>
+    public static (string Root, string[] Names) Split(string path)
+    {
+        var rootLength = GetRootLength(path);
+        return (path[..rootLength], path[rootLength..].Split('\\', StringSplitOptions.RemoveEmptyEntries));
+    }
+
     public static string? GetParent(string path)
     {
         var rootLength = GetRootLength(path);
@@ -30,6 +37,12 @@ internal static class WindowsPath
     /// <summary>Adds the prefix that lifts the limit on the length and disables any further interpretation of the path.</summary>
     public static string ToNative(string path) =>
         path.StartsWith(@"\\", StringComparison.Ordinal) ? string.Concat(@"\\?\UNC\", path.AsSpan(2)) : @"\\?\" + path;
+
+    /// <summary>The opposite of <see cref="ToNative"/>.</summary>
+    public static string FromNative(string path) => Canonicalize(
+        path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? string.Concat(@"\\", path.AsSpan(8))
+        : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..]
+        : path);
 
     public static void ValidateName(string name)
     {
