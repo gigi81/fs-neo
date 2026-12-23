@@ -14,7 +14,7 @@ internal abstract class NeoEntry(BaseFilesystem fileSystem, string path) : IFile
     public IDirectory? Parent => FileSystem.GetParentPath(Path) is { } parent ? new NeoDirectory(FileSystem, parent) : null;
 
     public ValueTask<bool> Exists(CancellationToken cancellationToken = default) =>
-        new(Task.Run(() => FileSystem.Stat(Path, followLinks: true) is { } stat && IsExpected(stat.Kind), cancellationToken));
+        new(Task.Run(CheckExists, cancellationToken));
 
     public ValueTask<FileSystemEntryInfo> GetInfo(CancellationToken cancellationToken = default) =>
         new(Task.Run(ReadInfo, cancellationToken));
@@ -24,6 +24,19 @@ internal abstract class NeoEntry(BaseFilesystem fileSystem, string path) : IFile
     protected abstract bool IsExpected(EntryKind kind);
 
     protected abstract FileSystemException Unexpected();
+
+    private bool CheckExists()
+    {
+        try
+        {
+            return (FileSystem.Stat(Path, followLinks: true) ?? FileSystem.Stat(Path, followLinks: false)) is { } stat
+                && IsExpected(stat.Kind);
+        }
+        catch (FileSystemException)
+        {
+            return false;
+        }
+    }
 
     protected FileSystemEntryInfo ReadInfo()
     {

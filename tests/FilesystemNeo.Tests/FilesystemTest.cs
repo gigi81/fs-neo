@@ -29,6 +29,7 @@ public abstract class FilesystemTest
 
     protected static async Task Write(IFile file, string text)
     {
+        await file.Create();
         await using var stream = await file.OpenWrite();
         await stream.WriteAsync(Encoding.UTF8.GetBytes(text));
     }

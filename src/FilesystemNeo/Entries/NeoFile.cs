@@ -7,15 +7,14 @@ internal sealed class NeoFile(BaseFilesystem fileSystem, string path) : NeoEntry
 {
     public Task<Stream> OpenRead(CancellationToken cancellationToken = default) => Open(OpenMode.Read, cancellationToken);
 
-    public Task<Stream> OpenWrite(bool overwrite = true, CancellationToken cancellationToken = default) =>
-        Open(overwrite ? OpenMode.Truncate : OpenMode.CreateNew, cancellationToken);
+    public Task<Stream> OpenWrite(CancellationToken cancellationToken = default) => Open(OpenMode.Write, cancellationToken);
 
     public Task<Stream> OpenAppend(CancellationToken cancellationToken = default) => Open(OpenMode.Append, cancellationToken);
 
     public Task<Stream> OpenReadWrite(CancellationToken cancellationToken = default) => Open(OpenMode.ReadWrite, cancellationToken);
 
-    public Task Create(CancellationToken cancellationToken = default) =>
-        Task.Run(() => FileSystem.OpenFile(Path, OpenMode.CreateNew).Dispose(), cancellationToken);
+    public Task Create(bool overwrite = true, CancellationToken cancellationToken = default) =>
+        Task.Run(() => FileSystem.OpenFile(Path, overwrite ? OpenMode.Truncate : OpenMode.CreateNew).Dispose(), cancellationToken);
 
     public Task Delete(CancellationToken cancellationToken = default) =>
         Task.Run(() => FileSystem.DeleteFile(Path), cancellationToken);
@@ -65,7 +64,8 @@ internal sealed class NeoFile(BaseFilesystem fileSystem, string path) : NeoEntry
         var source = await OpenRead(cancellationToken).ConfigureAwait(false);
         await using (source.ConfigureAwait(false))
         {
-            var target = await destination.OpenWrite(overwrite, cancellationToken).ConfigureAwait(false);
+            await destination.Create(overwrite, cancellationToken).ConfigureAwait(false);
+            var target = await destination.OpenWrite(cancellationToken).ConfigureAwait(false);
             await using (target.ConfigureAwait(false))
             {
                 await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);

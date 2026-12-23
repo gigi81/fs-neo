@@ -146,6 +146,7 @@ public sealed unsafe class WindowsFilesystem : BaseFilesystem
         var (access, disposition) = mode switch
         {
             OpenMode.Read => (Kernel32.GENERIC_READ, Kernel32.OPEN_EXISTING),
+            OpenMode.Write => (Kernel32.GENERIC_WRITE, Kernel32.OPEN_ALWAYS),
             OpenMode.Truncate => (Kernel32.GENERIC_WRITE, Kernel32.CREATE_ALWAYS),
             OpenMode.CreateNew => (Kernel32.GENERIC_WRITE, Kernel32.CREATE_NEW),
 
@@ -156,9 +157,10 @@ public sealed unsafe class WindowsFilesystem : BaseFilesystem
             _ => throw new ArgumentOutOfRangeException(nameof(mode)),
         };
 
-        // Sharing everything matches the other platforms, where opening a file does not lock it.
+        // The same sharing as .NET: anybody else can only read, or nothing at all.
+        var share = mode is OpenMode.Read or OpenMode.Append ? Kernel32.FILE_SHARE_READ : 0;
         var handle = new WindowsHandle(Kernel32.CreateFile(
-            WindowsPath.ToNative(path), access, Kernel32.SHARE_ALL, null, disposition, Kernel32.FILE_FLAG_OVERLAPPED, 0));
+            WindowsPath.ToNative(path), access, share, null, disposition, Kernel32.FILE_FLAG_OVERLAPPED, 0));
         if (handle.IsInvalid)
         {
             throw FileError(Marshal.GetLastPInvokeError(), path);
@@ -179,7 +181,11 @@ public sealed unsafe class WindowsFilesystem : BaseFilesystem
     {
         if (Kernel32.DeleteFile(WindowsPath.ToNative(path)) == 0)
         {
-            throw FileError(Marshal.GetLastPInvokeError(), path);
+            var error = Marshal.GetLastPInvokeError();
+            if (error != Win32Error.FileNotFound) // Not returned if it is the directory that is missing.
+            {
+                throw FileError(error, path);
+            }
         }
     }
 

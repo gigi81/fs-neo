@@ -29,7 +29,6 @@ internal sealed record UnixConstants
     public required int Append { get; init; } // O_APPEND
     public required int Create { get; init; } // O_CREAT
     public required int Exclusive { get; init; } // O_EXCL
-    public required int Truncate { get; init; } // O_TRUNC
     public required int CloseOnExec { get; init; } // O_CLOEXEC
     public required int Directory { get; init; } // O_DIRECTORY
     public required int NoFollow { get; init; } // O_NOFOLLOW
@@ -41,6 +40,7 @@ internal sealed record UnixConstants
     public required int ENOTSUP { get; init; }
     public required int ENOSYS { get; init; }
     public required int EDQUOT { get; init; }
+    public required int EWOULDBLOCK { get; init; }
 }
 
 internal readonly record struct UnixStat(

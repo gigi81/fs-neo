@@ -16,18 +16,20 @@ public class FileTests : FilesystemTest
     }
 
     [Test]
-    public async Task Create_does_not_touch_an_existing_file()
+    public async Task Create_discards_the_content_unless_told_otherwise()
     {
         await Write(File, "content");
-        await ShouldFail(() => File.Create(), FileSystemError.AlreadyExists);
+        await ShouldFail(() => File.Create(overwrite: false), FileSystemError.AlreadyExists);
         (await Read(File)).Should().Be("content");
+        await File.Create();
+        (await File.Size()).Should().Be(0);
     }
 
     [Test]
     public async Task Missing_files_are_reported()
     {
         await ShouldFail(() => File.OpenRead(), FileSystemError.NotFound);
-        await ShouldFail(() => File.Delete(), FileSystemError.NotFound);
+        await ShouldFail(() => Temp.SubDirectory("missing").File("a").Delete(), FileSystemError.NotFound);
         await ShouldFail(() => File.Size().AsTask(), FileSystemError.NotFound);
         await ShouldFail(() => File.GetInfo().AsTask(), FileSystemError.NotFound);
         await ShouldFail(() => File.CopyTo(Temp.File("b")), FileSystemError.NotFound);
@@ -70,6 +72,13 @@ public class FileTests : FilesystemTest
     public async Task Delete_removes_the_file()
     {
         await File.Create();
+        await File.Delete();
+        (await File.Exists()).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task Delete_does_nothing_if_the_file_is_missing()
+    {
         await File.Delete();
         (await File.Exists()).Should().BeFalse();
     }
@@ -170,7 +179,7 @@ public class FileTests : FilesystemTest
     public async Task Cancelled_operations_do_nothing()
     {
         var cancelled = new CancellationToken(canceled: true);
-        await FluentActions.Awaiting(() => File.Create(cancelled)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => File.Create(cancellationToken: cancelled)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => File.OpenWrite(cancellationToken: cancelled)).Should().ThrowAsync<OperationCanceledException>();
         (await File.Exists()).Should().BeFalse();
         await FluentActions.Awaiting(() => File.Exists(cancelled).AsTask()).Should().ThrowAsync<OperationCanceledException>();

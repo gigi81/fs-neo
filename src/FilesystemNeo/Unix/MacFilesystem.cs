@@ -11,7 +11,6 @@ public sealed unsafe partial class MacFilesystem : UnixFilesystem
     {
         Append = 0x8,
         Create = 0x200,
-        Truncate = 0x400,
         Exclusive = 0x800,
         NoFollow = 0x100,
         Directory = 0x100000,
@@ -23,6 +22,7 @@ public sealed unsafe partial class MacFilesystem : UnixFilesystem
         ENOTSUP = 45,
         ENOSYS = 78,
         EDQUOT = 69,
+        EWOULDBLOCK = 35,
     };
 
     /// <summary>

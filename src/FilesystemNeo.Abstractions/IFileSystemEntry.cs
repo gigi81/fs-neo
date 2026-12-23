@@ -13,10 +13,10 @@ public interface IFileSystemEntry
     IDirectory? Parent { get; }
 
     /// <summary>Checks that the entry exists and is of the expected type (file or directory).</summary>
-    /// <remarks>Symbolic links are followed, so a dangling link does not exist.</remarks>
-    /// <exception cref="FileSystemException">
-    /// Existence cannot be determined, for example because access to a parent directory is denied.
-    /// </exception>
+    /// <remarks>
+    /// Returns <see langword="false"/> also when existence cannot be determined, for example because access to a parent
+    /// directory is denied. Symbolic links are followed, and those that lead nowhere are considered files.
+    /// </remarks>
     ValueTask<bool> Exists(CancellationToken cancellationToken = default);
 
     /// <summary>Gets the metadata of the entry, following symbolic links.</summary>

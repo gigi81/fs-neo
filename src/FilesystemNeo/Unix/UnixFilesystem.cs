@@ -42,6 +42,9 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
     /// <returns>Zero or the error code.</returns>
     private protected abstract int RenameNoReplace(string source, string destination);
 
+    /// <summary>Whether a shared lock is harmless on the filesystem of an open file.</summary>
+    private protected virtual bool CanLockShared(DescriptorHandle handle, bool canRead) => true;
+
     // Paths
 
     internal override string RootPath => UnixPath.Root;
@@ -92,13 +95,28 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         var flags = mode switch
         {
             OpenMode.Read => UnixConstants.ReadOnly,
-            OpenMode.Truncate => UnixConstants.WriteOnly | _constants.Create | _constants.Truncate,
+            OpenMode.Write or OpenMode.Truncate => UnixConstants.WriteOnly | _constants.Create,
             OpenMode.CreateNew => UnixConstants.WriteOnly | _constants.Create | _constants.Exclusive,
             OpenMode.Append => UnixConstants.WriteOnly | _constants.Create | _constants.Append,
             OpenMode.ReadWrite => UnixConstants.ReadWrite | _constants.Create,
             _ => throw new ArgumentOutOfRangeException(nameof(mode)),
         };
-        return OpenFile(path, flags, DefaultFileMode, out _);
+        var file = OpenFile(path, flags, DefaultFileMode, exclusive: mode is not (OpenMode.Read or OpenMode.Append), out _);
+        try
+        {
+            // Not done while opening, because at that point somebody else may have the file locked.
+            if (mode == OpenMode.Truncate && file.CanSeek)
+            {
+                file.SetLength(0);
+            }
+
+            return file;
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
     }
 
     internal override void DeleteFile(string path)
@@ -106,6 +124,10 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         if (Libc.Unlink(path) != 0)
         {
             var error = Marshal.GetLastPInvokeError();
+            if (error == Errno.ENOENT && (GetParentPath(path) is not { } parent || IsDirectory(parent)))
+            {
+                return;
+            }
 
             // POSIX, and macOS with it, reports an attempt to unlink a directory as a lack of permission.
             throw error == Errno.EPERM && StatPath(path, followLinks: false)?.Kind == EntryKind.Directory
@@ -116,7 +138,7 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
 
     internal override void CopyFile(string source, string destination, bool overwrite, CancellationToken cancellationToken)
     {
-        using var input = OpenFile(source, UnixConstants.ReadOnly, 0, out var sourceStat);
+        using var input = OpenFile(source, UnixConstants.ReadOnly, 0, exclusive: false, out var sourceStat);
 
         // Always try to create the file first, in order to know whether it is ours to delete if something goes wrong.
         UnixFile output;
@@ -127,12 +149,13 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
                 destination,
                 UnixConstants.WriteOnly | _constants.Create | _constants.Exclusive,
                 sourceStat.Permissions,
+                exclusive: true,
                 out _);
         }
         catch (FileSystemException e) when (overwrite && e.Error == FileSystemError.AlreadyExists)
         {
             created = false;
-            output = OpenFile(destination, UnixConstants.WriteOnly, 0, out var destinationStat);
+            output = OpenFile(destination, UnixConstants.WriteOnly, 0, exclusive: true, out var destinationStat);
             if (destinationStat.Device == sourceStat.Device && destinationStat.Inode == sourceStat.Inode)
             {
                 output.Dispose();
@@ -235,6 +258,7 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         Errno.ENOTDIR => FileSystemError.NotADirectory,
         Errno.EISDIR => FileSystemError.IsADirectory,
         Errno.ETXTBSY => FileSystemError.InUse,
+        _ when nativeError == _constants.EWOULDBLOCK => FileSystemError.InUse,
         Errno.ENOSPC => FileSystemError.NoSpace,
         Errno.EROFS => FileSystemError.ReadOnly,
         Errno.EXDEV => FileSystemError.DifferentVolume,
@@ -266,7 +290,12 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
         return error is Errno.ENOENT or Errno.ENOTDIR || error == _constants.ELOOP ? null : throw NativeError(error, path);
     }
 
-    private UnixFile OpenFile(string path, int flags, uint mode, out UnixStat stat)
+    /// <param name="path">The path.</param>
+    /// <param name="flags">The flags for <c>open</c>.</param>
+    /// <param name="mode">The permissions, if the file gets created.</param>
+    /// <param name="exclusive">Whether to prevent everybody else from opening the file, or just those who ask for this.</param>
+    /// <param name="stat">The metadata of the file.</param>
+    private UnixFile OpenFile(string path, int flags, uint mode, bool exclusive, out UnixStat stat)
     {
         int fd;
         while ((fd = Open(path, flags | _constants.CloseOnExec, mode)) == -1)
@@ -287,6 +316,15 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
             if (stat.Kind == EntryKind.Directory)
             {
                 throw IsADirectory(path);
+            }
+
+            if (stat.Kind == EntryKind.File && (exclusive || CanLockShared(handle, canRead: flags == UnixConstants.ReadOnly)))
+            {
+                // Some filesystems do not support locks: like .NET does, only care about conflicts.
+                if (!handle.TryLock(exclusive) && Marshal.GetLastPInvokeError() == _constants.EWOULDBLOCK)
+                {
+                    throw NativeError(_constants.EWOULDBLOCK, path);
+                }
             }
 
             return new UnixFile(this, handle, path, stat.Kind == EntryKind.File, (flags & _constants.Append) != 0);

@@ -17,6 +17,7 @@ internal readonly record struct ListedEntry(string Name, EntryKind Kind, long? S
 internal enum OpenMode
 {
     Read,
+    Write,
     Truncate,
     CreateNew,
     Append,

@@ -82,7 +82,7 @@ public class DirectoryTests : FilesystemTest
     public async Task All_the_entries_are_listed(int count)
     {
         await Directory.Create();
-        await Parallel.ForAsync(0, count, async (i, token) => await Directory.File($"{i}").Create(token));
+        await Parallel.ForAsync(0, count, async (i, token) => await Directory.File($"{i}").Create(cancellationToken: token));
         (await Directory.GetFiles().Select(f => f.Name).ToListAsync())
             .Should().BeEquivalentTo(Enumerable.Range(0, count).Select(i => $"{i}"));
         await Directory.Delete(recursive: true);

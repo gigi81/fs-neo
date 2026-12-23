@@ -50,8 +50,9 @@ public class UnixTests : FilesystemTest
         await Shell("mkdir dir && printf 123 > file && ln -s dir to-dir && ln -s file to-file && ln -s missing dangling && ln -s loop loop");
         (await Temp.SubDirectory("to-dir").Exists()).Should().BeTrue();
         (await Temp.File("to-dir").Exists()).Should().BeFalse();
-        (await Temp.File("dangling").Exists()).Should().BeFalse();
-        (await Temp.File("loop").Exists()).Should().BeFalse();
+        (await Temp.File("dangling").Exists()).Should().BeTrue();
+        (await Temp.File("loop").Exists()).Should().BeTrue();
+        (await Temp.SubDirectory("dangling").Exists()).Should().BeFalse();
         var info = await Temp.File("to-file").GetInfo();
         (info.IsSymbolicLink, info.Size, info.Type).Should().Be((true, 3, FileSystemEntryType.File));
         (await Temp.GetDirectories().Select(d => d.Name).ToListAsync()).Should().BeEquivalentTo("dir", "to-dir");
@@ -87,6 +88,16 @@ public class UnixTests : FilesystemTest
         await Shell("printf 123 > a && ln a b");
         await ShouldFail(() => Temp.File("a").CopyTo(Temp.File("b"), overwrite: true), FileSystemError.InUse);
         (await Read(Temp.File("a"))).Should().Be("123");
+    }
+
+    [Test]
+    public async Task Inaccessible_files_do_not_exist()
+    {
+        Skip.When(await Shell("id -u") == "0", "Root can access everything.");
+        await Shell("mkdir denied && touch denied/file && chmod 0 denied");
+        (await Temp.SubDirectory("denied").File("file").Exists()).Should().BeFalse();
+        await ShouldFail(() => Temp.SubDirectory("denied").File("file").Size().AsTask(), FileSystemError.AccessDenied);
+        await Shell("chmod 700 denied");
     }
 
     [Test]

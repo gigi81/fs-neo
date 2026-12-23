@@ -7,24 +7,79 @@ public class StreamTests : FilesystemTest
     private IFile File => Temp.File("file.txt");
 
     [Test]
-    public async Task OpenWrite_replaces_the_content()
+    public async Task OpenWrite_keeps_what_is_not_written_over()
     {
-        await Write(File, "something long");
-        await Write(File, "short");
-        (await Read(File)).Should().Be("short");
-    }
-
-    [Test]
-    public async Task OpenWrite_can_refuse_to_overwrite()
-    {
-        await using (await File.OpenWrite(overwrite: false))
+        await Write(File, "0123456789");
+        await using (var stream = await File.OpenWrite())
         {
+            await stream.WriteAsync("ab"u8.ToArray());
         }
 
-        await ShouldFail(() => File.OpenWrite(overwrite: false), FileSystemError.AlreadyExists);
+        (await Read(File)).Should().Be("ab23456789");
+    }
+
+    /// <summary>The expected values come from trying the same with <c>System.IO.File</c>.</summary>
+    [Test]
+    [Arguments("read", "read", true)]
+    [Arguments("read", "write", false)]
+    [Arguments("read", "readwrite", false)]
+    [Arguments("read", "create", false)]
+    [Arguments("append", "write", false)]
+    [Arguments("append", "readwrite", false)]
+    [Arguments("write", "read", false)]
+    [Arguments("write", "write", false)]
+    [Arguments("write", "append", false)]
+    [Arguments("write", "readwrite", false)]
+    [Arguments("readwrite", "read", false)]
+    [Arguments("readwrite", "write", false)]
+    [Arguments("readwrite", "append", false)]
+    [Arguments("write", "copy from", false)]
+    [Arguments("write", "copy to", false)]
+    public async Task Open_files_are_locked(string first, string second, bool allowed)
+    {
+        await Write(File, "content");
+        await Write(Temp.File("other"), "other");
+        await using (await Open(first))
+        {
+            if (allowed)
+            {
+                await using var stream = await Open(second);
+            }
+            else
+            {
+                await ShouldFail(() => Open(second), FileSystemError.InUse);
+            }
+        }
+
+        (await Read(File)).Should().Be("content");
+    }
+
+    private async Task<Stream> Open(string how)
+    {
+        switch (how)
+        {
+            case "read":
+                return await File.OpenRead();
+            case "write":
+                return await File.OpenWrite();
+            case "append":
+                return await File.OpenAppend();
+            case "readwrite":
+                return await File.OpenReadWrite();
+            case "create":
+                await File.Create();
+                return Stream.Null;
+            case "copy from":
+                await File.CopyTo(Temp.File("other"), overwrite: true);
+                return Stream.Null;
+            default:
+                await Temp.File("other").CopyTo(File, overwrite: true);
+                return Stream.Null;
+        }
     }
 
     [Test]
+    [ExcludeOn(TUnit.Core.Enums.OS.Windows)] // As in .NET, only there a second writer is refused.
     public async Task OpenAppend_always_writes_at_the_end()
     {
         await using var first = await File.OpenAppend();
@@ -93,8 +148,9 @@ public class StreamTests : FilesystemTest
     [Test]
     public async Task Streams_only_allow_what_they_were_opened_for()
     {
+        await Temp.File("other").Create();
         await using var write = await File.OpenWrite();
-        await using var read = await File.OpenRead();
+        await using var read = await Temp.File("other").OpenRead();
         (write.CanRead, write.CanWrite, write.CanSeek).Should().Be((false, true, true));
         (read.CanRead, read.CanWrite, read.CanSeek).Should().Be((true, false, true));
         write.Invoking(s => s.ReadByte()).Should().Throw<NotSupportedException>();

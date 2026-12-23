@@ -30,7 +30,6 @@ public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
             Append = 0x400,
             Create = 0x40,
             Exclusive = 0x80,
-            Truncate = 0x200,
             CloseOnExec = 0x80000,
             Directory = isArmLike ? 0x4000 : 0x10000,
             NoFollow = isArmLike ? 0x8000 : 0x20000,
@@ -41,6 +40,7 @@ public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
             ENOTSUP = 95,
             ENOSYS = ENOSYS,
             EDQUOT = 122,
+            EWOULDBLOCK = 11,
         };
     }
 
@@ -72,6 +72,18 @@ public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
                 UnixStat.ToTime(buffer.AccessedSeconds, buffer.AccessedNanoseconds),
                 (buffer.Mask & STATX_BTIME) != 0 ? UnixStat.ToTime(buffer.CreatedSeconds, buffer.CreatedNanoseconds) : null);
         return result == 0;
+    }
+
+    private protected override bool CanLockShared(DescriptorHandle handle, bool canRead)
+    {
+        // Linux emulates flock on network filesystems with locks that need read access, or that then block the writes.
+        const uint NFS = 0x6969;
+        const uint SMB = 0x517B;
+        const uint SMB2 = 0xFE534D42;
+        const uint CIFS = 0xFF534D42;
+
+        var buffer = stackalloc long[32]; // More than enough for a struct statfs, which starts with the type.
+        return canRead || Native.StatFilesystem(handle, buffer) != 0 || (uint)buffer[0] is not (NFS or SMB or SMB2 or CIFS);
     }
 
     private protected override nint OpenDirectoryStream(int fd) => Native.OpenDirectoryStream(fd);
@@ -136,6 +148,9 @@ public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
 
         [LibraryImport(Libc.Library, EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
         public static partial int StatHandle(SafeHandle fd, string path, int flags, uint mask, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "fstatfs", SetLastError = true)]
+        public static partial int StatFilesystem(SafeHandle fd, long* buffer);
 
         [LibraryImport(Libc.Library, EntryPoint = "fdopendir", SetLastError = true)]
         public static partial nint OpenDirectoryStream(int fd);
