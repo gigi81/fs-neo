@@ -133,6 +133,11 @@ internal sealed class NeoDirectory(BaseFilesystem fileSystem, string path) : Neo
             throw Unexpected();
         }
 
+        if (destination == Path)
+        {
+            throw BaseFilesystem.AlreadyExists(destination);
+        }
+
         FileSystem.Move(Path, destination, isDirectory: true, overwrite: false, cancellationToken);
     }
 

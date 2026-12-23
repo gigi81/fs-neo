@@ -198,6 +198,10 @@ public abstract unsafe class UnixFilesystem : OsFilesystem
                 }
 
                 CopyContent(input, output, cancellationToken);
+                if (output.CanSeek)
+                {
+                    CopyTimes(sourceStat, output);
+                }
             }
         }
         catch when (created)
@@ -358,6 +362,24 @@ public abstract unsafe class UnixFilesystem : OsFilesystem
         {
             handle.Dispose();
             throw;
+        }
+    }
+
+    private static void CopyTimes(UnixStat source, UnixFile destination)
+    {
+        var accessed = source.Accessed - DateTimeOffset.UnixEpoch;
+        var modified = source.Modified - DateTimeOffset.UnixEpoch;
+        var times = stackalloc long[4];
+        (times[0], times[1]) = ToTimeSpec(accessed);
+        (times[2], times[3]) = ToTimeSpec(modified);
+
+        // Not all filesystems support it, and the copy is good anyway.
+        _ = Libc.SetTimes(destination.Handle, times);
+
+        static (long Seconds, long Nanoseconds) ToTimeSpec(TimeSpan time)
+        {
+            var seconds = (long)Math.Floor((decimal)time.Ticks / TimeSpan.TicksPerSecond);
+            return (seconds, (time.Ticks - (seconds * TimeSpan.TicksPerSecond)) * 100);
         }
     }
 

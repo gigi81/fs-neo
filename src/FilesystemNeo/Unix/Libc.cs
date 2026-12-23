@@ -29,6 +29,11 @@ internal static unsafe partial class Libc
     [LibraryImport(Library, EntryPoint = "ftruncate", SetLastError = true)]
     public static partial int Truncate(SafeHandle fd, long length);
 
+    /// <param name="fd">The file.</param>
+    /// <param name="times">Two <c>timespec</c>, for the last access and the last change: seconds, nanoseconds, twice.</param>
+    [LibraryImport(Library, EntryPoint = "futimens", SetLastError = true)]
+    public static partial int SetTimes(SafeHandle fd, long* times);
+
     [LibraryImport(Library, EntryPoint = "unlink", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int Unlink(string path);
 

@@ -50,7 +50,7 @@ public interface IFile : IFileSystemEntry
     /// <param name="destination">The new location. This instance keeps referring to the old one.</param>
     /// <param name="overwrite">Whether to replace an existing file rather than fail.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <remarks>Atomic within a volume. Otherwise the file is copied and then deleted.</remarks>
+    /// <remarks>Atomic within a volume. Otherwise the file is copied and then deleted. Moving a file to itself does nothing.</remarks>
     Task MoveTo(IFile destination, bool overwrite = false, CancellationToken cancellationToken = default);
 
     /// <summary>Gets the size in bytes.</summary>

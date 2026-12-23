@@ -58,6 +58,12 @@ internal sealed class NeoFile(BaseFilesystem fileSystem, string path) : NeoEntry
                 throw Unexpected();
         }
 
+        // Each OS has its own opinion about this. Here files and directories do the same as in .NET.
+        if (destination == Path)
+        {
+            return;
+        }
+
         FileSystem.Move(Path, destination, isDirectory: false, overwrite, cancellationToken);
     }
 
