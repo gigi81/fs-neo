@@ -1,5 +1,10 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Required by the P/Invoke source generator. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\FilesystemNeo.Abstractions\FilesystemNeo.Abstractions.csproj" />
+    <InternalsVisibleTo Include="FilesystemNeo.Tests" />
   </ItemGroup>
 </Project>
