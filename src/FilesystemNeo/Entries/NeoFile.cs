@@ -1,0 +1,81 @@
+using FilesystemNeo.Abstractions;
+using FilesystemNeo.Native;
+
+namespace FilesystemNeo.Entries;
+
+internal sealed class NeoFile(BaseFilesystem fileSystem, string path) : NeoEntry(fileSystem, path), IFile
+{
+    public Task<Stream> OpenRead(CancellationToken cancellationToken = default) => Open(OpenMode.Read, cancellationToken);
+
+    public Task<Stream> OpenWrite(CancellationToken cancellationToken = default) => Open(OpenMode.Write, cancellationToken);
+
+    public Task<Stream> OpenAppend(CancellationToken cancellationToken = default) => Open(OpenMode.Append, cancellationToken);
+
+    public Task<Stream> OpenReadWrite(CancellationToken cancellationToken = default) => Open(OpenMode.ReadWrite, cancellationToken);
+
+    public Task Create(bool overwrite = true, CancellationToken cancellationToken = default) =>
+        Task.Run(() => FileSystem.OpenFile(Path, overwrite ? OpenMode.Truncate : OpenMode.CreateNew).Dispose(), cancellationToken);
+
+    public Task Delete(CancellationToken cancellationToken = default) =>
+        Task.Run(() => FileSystem.DeleteFile(Path), cancellationToken);
+
+    public Task CopyTo(IFile destination, bool overwrite = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return destination is NeoFile
+            ? Task.Run(() => FileSystem.CopyFile(Path, destination.Path, overwrite, cancellationToken), cancellationToken)
+            : CopyToForeign(destination, overwrite, cancellationToken);
+    }
+
+    public Task MoveTo(IFile destination, bool overwrite = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return destination is NeoFile
+            ? Task.Run(() => Move(destination.Path, overwrite, cancellationToken), cancellationToken)
+            : MoveToForeign(destination, overwrite, cancellationToken);
+    }
+
+    public ValueTask<long> Size(CancellationToken cancellationToken = default) =>
+        new(Task.Run(() => ReadInfo().Size, cancellationToken));
+
+    protected override bool IsExpected(EntryKind kind) => kind != EntryKind.Directory;
+
+    protected override FileSystemException Unexpected() => BaseFilesystem.IsADirectory(Path);
+
+    private Task<Stream> Open(OpenMode mode, CancellationToken cancellationToken) =>
+        Task.Run<Stream>(() => new NeoFileStream(FileSystem.OpenFile(Path, mode), mode), cancellationToken);
+
+    private void Move(string destination, bool overwrite, CancellationToken cancellationToken)
+    {
+        // The OS would happily rename a directory.
+        switch (FileSystem.Stat(Path, followLinks: false)?.Kind)
+        {
+            case null:
+                throw BaseFilesystem.NotFound(Path);
+            case EntryKind.Directory:
+                throw Unexpected();
+        }
+
+        FileSystem.Move(Path, destination, isDirectory: false, overwrite, cancellationToken);
+    }
+
+    private async Task CopyToForeign(IFile destination, bool overwrite, CancellationToken cancellationToken)
+    {
+        var source = await OpenRead(cancellationToken).ConfigureAwait(false);
+        await using (source.ConfigureAwait(false))
+        {
+            await destination.Create(overwrite, cancellationToken).ConfigureAwait(false);
+            var target = await destination.OpenWrite(cancellationToken).ConfigureAwait(false);
+            await using (target.ConfigureAwait(false))
+            {
+                await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task MoveToForeign(IFile destination, bool overwrite, CancellationToken cancellationToken)
+    {
+        await CopyToForeign(destination, overwrite, cancellationToken).ConfigureAwait(false);
+        await Delete(cancellationToken).ConfigureAwait(false);
+    }
+}

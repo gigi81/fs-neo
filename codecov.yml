@@ -1,0 +1,20 @@
+# Coverage varies a little from run to run, so the project check only fails when it falls by more than a point.
+# Only the library, in src, is measured.
+ignore:
+  - "tests/**/*"
+codecov:
+  notify:
+    after_n_builds: 3 # One report for each system: until all are in, two of the implementations look untested.
+coverage:
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: 90%
+comment:
+  layout: "condensed_header, condensed_files"
+  require_changes: true
+  after_n_builds: 3

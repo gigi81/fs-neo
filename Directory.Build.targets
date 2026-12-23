@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    This library must not use the built-in filesystem API (File, Path, FileStream, ...).
+    Dropping the implicit System.IO using keeps those types out of scope; only the
+    general-purpose types below, which never touch the filesystem themselves, are let back in.
+  -->
+  <ItemGroup>
+    <Using Remove="System.IO" />
+    <Using Include="System.IO.Stream" Alias="Stream" />
+    <Using Include="System.IO.SeekOrigin" Alias="SeekOrigin" />
+    <Using Include="System.IO.IOException" Alias="IOException" />
+  </ItemGroup>
+</Project>
