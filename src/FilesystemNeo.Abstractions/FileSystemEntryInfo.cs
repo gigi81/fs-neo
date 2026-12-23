@@ -21,16 +21,3 @@ public readonly record struct FileSystemEntryInfo
     /// <summary>Creation time, or <see langword="null"/> when the filesystem does not record it.</summary>
     public required DateTimeOffset? Created { get; init; }
 }
-
-/// <summary>The types of entries.</summary>
-public enum FileSystemEntryType
-{
-    /// <summary>A regular file.</summary>
-    File,
-
-    /// <summary>A directory.</summary>
-    Directory,
-
-    /// <summary>A device, pipe, socket or other special file.</summary>
-    Other,
-}
