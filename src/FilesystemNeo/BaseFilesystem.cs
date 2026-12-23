@@ -17,8 +17,10 @@ public abstract class BaseFilesystem : IFileSystem
     {
     }
 
+    /// <inheritdoc/>
     public IDirectory Root => new NeoDirectory(this, RootPath);
 
+    /// <inheritdoc/>
     public async IAsyncEnumerable<IDirectory> GetRoots([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         foreach (var path in await Task.Run(GetRootPaths, cancellationToken).ConfigureAwait(false))
@@ -28,8 +30,10 @@ public abstract class BaseFilesystem : IFileSystem
         }
     }
 
+    /// <inheritdoc/>
     public IDirectory DirectoryFromPath(string path) => new NeoDirectory(this, CheckAndResolve(path));
 
+    /// <inheritdoc/>
     public IFile FileFromPath(string path)
     {
         var resolved = CheckAndResolve(path);

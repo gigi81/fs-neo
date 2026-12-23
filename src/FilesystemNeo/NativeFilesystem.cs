@@ -5,6 +5,7 @@ namespace FilesystemNeo;
 /// <summary>Gives access to the filesystem of the OS the process is running on.</summary>
 public static class NativeFilesystem
 {
+    /// <summary>The filesystem of the current OS.</summary>
     public static IFileSystem Current { get; } = Create();
 
     private static BaseFilesystem Create()

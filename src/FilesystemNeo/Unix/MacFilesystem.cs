@@ -4,6 +4,7 @@ using FilesystemNeo.Unix;
 
 namespace FilesystemNeo;
 
+/// <summary>The filesystem of macOS.</summary>
 [SupportedOSPlatform("macos")]
 public sealed unsafe partial class MacFilesystem : UnixFilesystem
 {
@@ -30,6 +31,8 @@ public sealed unsafe partial class MacFilesystem : UnixFilesystem
     /// </summary>
     private static readonly bool IsArm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
+    /// <summary>Creates the filesystem.</summary>
+    /// <exception cref="PlatformNotSupportedException">The process is not running on macOS.</exception>
     public MacFilesystem()
         : base(Constants)
     {

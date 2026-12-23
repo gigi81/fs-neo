@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Nothing here writes to the repository: the jobs read it, and upload what they build as artifacts (which has a token of its own).
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each system has an implementation of its own, which can only be tested there.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build -c Release --no-restore
+
+      - name: Test
+        run: dotnet test -c Release --no-build --coverage --coverage-output-format cobertura --coverage-settings tests/coverage.config --results-directory TestResults
+
+      - name: Coverage summary
+        if: always()
+        shell: bash
+        run: |
+          for f in TestResults/*.cobertura.xml; do
+            [ -e "$f" ] || continue
+            rate=$(grep -o -m1 'line-rate="[0-9.]*"' "$f" | head -1 | grep -o '[0-9.]*')
+            echo "Line coverage (${{ matrix.os }}): $(awk "BEGIN { printf \"%.1f%%\", $rate * 100 }")" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload coverage to Codecov
+        # From every system: Codecov merges the reports, and each one covers its own implementation.
+        if: always()
+        uses: codecov/codecov-action@v7
+        with:
+          files: TestResults/*.cobertura.xml
+          flags: ${{ runner.os }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.os }}
+          path: TestResults/*.cobertura.xml
+          if-no-files-found: warn
+
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version of the packages comes from the tags
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Pack
+        run: dotnet pack -c Release -o packages
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages/*
+          if-no-files-found: error

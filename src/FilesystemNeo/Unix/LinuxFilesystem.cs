@@ -4,6 +4,7 @@ using FilesystemNeo.Unix;
 
 namespace FilesystemNeo;
 
+/// <summary>The filesystem of Linux.</summary>
 /// <remarks>Requires a 64-bit process and a C library with <c>statx</c>: glibc 2.28 or a recent musl.</remarks>
 [SupportedOSPlatform("linux")]
 public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
@@ -11,6 +12,8 @@ public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
     private const int CurrentDirectory = -100; // AT_FDCWD
     private const int ENOSYS = 38;
 
+    /// <summary>Creates the filesystem.</summary>
+    /// <exception cref="PlatformNotSupportedException">The process is not running on Linux.</exception>
     public LinuxFilesystem()
         : base(GetConstants())
     {

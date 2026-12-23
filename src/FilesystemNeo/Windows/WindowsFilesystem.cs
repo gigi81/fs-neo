@@ -6,9 +6,12 @@ using FilesystemNeo.Windows;
 
 namespace FilesystemNeo;
 
+/// <summary>The filesystem of Windows.</summary>
 [SupportedOSPlatform("windows")]
 public sealed unsafe class WindowsFilesystem : BaseFilesystem
 {
+    /// <summary>Creates the filesystem.</summary>
+    /// <exception cref="PlatformNotSupportedException">The process is not running on Windows.</exception>
     public WindowsFilesystem()
     {
         if (!OperatingSystem.IsWindows())

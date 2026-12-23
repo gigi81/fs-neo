@@ -1,6 +1,5 @@
 <Project>
   <PropertyGroup>
-    <AssemblyVersion>1.0.0</AssemblyVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   
@@ -11,12 +10,19 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Authors></Authors>
-    <Product></Product>
-	<PackageProjectUrl></PackageProjectUrl>
-    <RepositoryUrl></RepositoryUrl>
+    <Authors>Luigi Grilli</Authors>
+    <Product>FilesystemNeo</Product>
+    <PackageProjectUrl>https://github.com/gigi81/fs-neo</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/gigi81/fs-neo</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
-    <PackageLicenseExpression></PackageLicenseExpression>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+  </PropertyGroup>
+
+  <!-- Builds on the CI servers are deterministic, so that a package can be rebuilt byte for byte from its tag. -->
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
 </Project>

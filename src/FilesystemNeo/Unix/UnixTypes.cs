@@ -67,8 +67,8 @@ internal readonly record struct UnixStat(
 }
 
 /// <summary>What is needed of a <c>dirent</c>.</summary>
-/// <param name="Name">Points to the null-terminated name. Valid until the next read.</param>
-/// <param name="Type">One of the <c>DT_</c> constants, which are the same everywhere.</param>
+/// <param name="name">Points to the null-terminated name. Valid until the next read.</param>
+/// <param name="type">One of the <c>DT_</c> constants, which are the same everywhere.</param>
 internal readonly unsafe struct RawDirectoryEntry(byte* name, byte type)
 {
     public const byte Unknown = 0;
