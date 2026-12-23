@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Required by the P/Invoke source generator. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>An async-first filesystem library that calls the APIs of Windows, Linux and macOS directly.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FileSystemNeo.Abstractions\FileSystemNeo.Abstractions.csproj" />
+    <InternalsVisibleTo Include="FileSystemNeo.Tests" />
+  </ItemGroup>
+</Project>
