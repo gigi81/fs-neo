@@ -205,6 +205,18 @@ public class FileTests(FilesystemKind kind) : FilesystemTest(kind)
     }
 
     [Test]
+    public async Task MoveTo_never_replaces_a_directory()
+    {
+        var parent = Temp.SubDirectory("dir");
+        await parent.Create();
+        await Write(parent.File("inside"), "content");
+        await Write(File, "content");
+        await ShouldFail(() => File.MoveTo(Temp.File("dir"), overwrite: true), FileSystemError.IsADirectory);
+        await ShouldFail(() => parent.File("inside").MoveTo(Temp.File("dir"), overwrite: true), FileSystemError.IsADirectory);
+        (await Read(parent.File("inside"))).Should().Be("content");
+    }
+
+    [Test]
     public async Task MoveTo_can_change_the_case_of_the_name()
     {
         await Write(File, "content");

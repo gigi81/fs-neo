@@ -122,6 +122,27 @@ public class UnixTests() : FilesystemTest(FilesystemKind.Native)
     }
 
     [Test]
+    public async Task Descriptors_can_be_listed_while_they_come_and_go()
+    {
+        await Temp.File("a").Create();
+        using var done = new CancellationTokenSource();
+        var others = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+        {
+            while (!done.IsCancellationRequested)
+            {
+                await (await Temp.File("a").OpenRead()).DisposeAsync();
+            }
+        })).ToList();
+        for (var i = 0; i < 200; i++)
+        {
+            (await FileSystem.DirectoryFromPath("/dev/fd").GetEntries().CountAsync()).Should().BePositive();
+        }
+
+        await done.CancelAsync();
+        await Task.WhenAll(others);
+    }
+
+    [Test]
     [NotInParallel] // The other tests open and close descriptors of the same process.
     public async Task Descriptors_are_not_leaked()
     {

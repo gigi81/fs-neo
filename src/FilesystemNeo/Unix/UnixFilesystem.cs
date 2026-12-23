@@ -236,6 +236,12 @@ public abstract unsafe class UnixFilesystem : OsFilesystem
             return;
         }
 
+        if (error == _constants.ENOTEMPTY && !isDirectory)
+        {
+            // What Linux returns if the destination is a directory that contains the source.
+            throw IsADirectory(destination);
+        }
+
         throw NativeError(error, MapError(error) is FileSystemError.NotFound or FileSystemError.DifferentVolume ? source : destination);
     }
 
@@ -316,7 +322,9 @@ public abstract unsafe class UnixFilesystem : OsFilesystem
         }
 
         var error = Marshal.GetLastPInvokeError();
-        return error is Errno.ENOENT or Errno.ENOTDIR || error == _constants.ELOOP ? null : throw NativeError(error, path);
+
+        // EBADF is for the entries of /dev/fd, which disappear when the descriptor is closed.
+        return error is Errno.ENOENT or Errno.ENOTDIR or Errno.EBADF || error == _constants.ELOOP ? null : throw NativeError(error, path);
     }
 
     /// <param name="path">The path.</param>

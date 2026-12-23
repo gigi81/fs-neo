@@ -6,6 +6,7 @@ internal static class Errno
     public const int EPERM = 1;
     public const int ENOENT = 2;
     public const int EINTR = 4;
+    public const int EBADF = 9;
     public const int EACCES = 13;
     public const int EEXIST = 17;
     public const int EXDEV = 18;
