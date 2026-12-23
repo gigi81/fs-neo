@@ -47,6 +47,8 @@ public sealed unsafe partial class LinuxFilesystem : UnixFilesystem
         };
     }
 
+    internal override StringComparer NameComparer => StringComparer.Ordinal;
+
     private protected override int Open(string path, int flags, uint mode) => Native.Open(path, flags, mode);
 
     private protected override int OpenAt(int directory, byte* name, int flags) => Native.OpenAt(directory, name, flags, 0);

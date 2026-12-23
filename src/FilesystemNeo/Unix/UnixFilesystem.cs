@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Runtime.InteropServices;
+using System.Text;
 using FilesystemNeo.Abstractions;
 using FilesystemNeo.Native;
 using FilesystemNeo.Unix;
@@ -7,7 +8,7 @@ using FilesystemNeo.Unix;
 namespace FilesystemNeo;
 
 /// <summary>What Linux and macOS have in common, which is almost everything except the ABI.</summary>
-public abstract unsafe class UnixFilesystem : BaseFilesystem
+public abstract unsafe class UnixFilesystem : OsFilesystem
 {
     // Restricted further by the umask of the process.
     private const uint DefaultFileMode = 0x1B6; // 0666
@@ -51,6 +52,8 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
 
     internal override string ResolvePath(string path) => UnixPath.Resolve(path, GetCurrentDirectory);
 
+    internal override (string? Root, string[] Names) Split(string path) => UnixPath.Split(path);
+
     internal override string? GetParentPath(string path) => UnixPath.GetParent(path);
 
     internal override string GetName(string path) => UnixPath.GetName(path);
@@ -86,6 +89,28 @@ public abstract unsafe class UnixFilesystem : BaseFilesystem
     internal override IReadOnlyList<string> GetRootPaths() => [UnixPath.Root];
 
     internal override EntryStat? Stat(string path, bool followLinks) => StatPath(path, followLinks)?.ToEntryStat();
+
+    internal override string? ReadLink(string path)
+    {
+        for (var size = 1024; ; size *= 2)
+        {
+            var buffer = new byte[size];
+            fixed (byte* pointer = buffer)
+            {
+                var length = Libc.ReadLink(path, pointer, (nuint)size);
+                if (length < 0)
+                {
+                    return null;
+                }
+
+                // Nothing tells whether it was truncated.
+                if (length < size)
+                {
+                    return Encoding.UTF8.GetString(buffer, 0, (int)length);
+                }
+            }
+        }
+    }
 
     internal UnixStat StatOpenFile(DescriptorHandle handle, string path) =>
         TryStat(out var stat, null, handle, followLinks: true) ? stat : throw LastError(path);

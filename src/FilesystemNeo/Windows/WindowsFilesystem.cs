@@ -8,7 +8,7 @@ namespace FilesystemNeo;
 
 /// <summary>The filesystem of Windows.</summary>
 [SupportedOSPlatform("windows")]
-public sealed unsafe class WindowsFilesystem : BaseFilesystem
+public sealed unsafe class WindowsFilesystem : OsFilesystem
 {
     /// <summary>Creates the filesystem.</summary>
     /// <exception cref="PlatformNotSupportedException">The process is not running on Windows.</exception>
@@ -55,6 +55,10 @@ public sealed unsafe class WindowsFilesystem : BaseFilesystem
             }
         }
     }
+
+    internal override StringComparer NameComparer => StringComparer.OrdinalIgnoreCase;
+
+    internal override (string? Root, string[] Names) Split(string path) => WindowsPath.Split(path);
 
     internal override string? GetParentPath(string path) => WindowsPath.GetParent(path);
 
@@ -132,6 +136,43 @@ public sealed unsafe class WindowsFilesystem : BaseFilesystem
             info.Modified.ToTime(),
             info.Accessed.ToTime(),
             info.Created.ToTime());
+    }
+
+    /// <remarks>Returns the final path, after following any other link too.</remarks>
+    internal override string? ReadLink(string path)
+    {
+        using var handle = new WindowsHandle(Kernel32.CreateFile(
+            WindowsPath.ToNative(path),
+            Kernel32.FILE_READ_ATTRIBUTES,
+            Kernel32.SHARE_ALL,
+            null,
+            Kernel32.OPEN_EXISTING,
+            Kernel32.FILE_FLAG_BACKUP_SEMANTICS,
+            0));
+        if (handle.IsInvalid)
+        {
+            return null;
+        }
+
+        var buffer = new char[260];
+        while (true)
+        {
+            fixed (char* pointer = buffer)
+            {
+                var length = Kernel32.GetFinalPathName(handle, pointer, (uint)buffer.Length, 0);
+                if (length == 0)
+                {
+                    return null;
+                }
+
+                if (length < buffer.Length)
+                {
+                    return WindowsPath.FromNative(new string(pointer, 0, (int)length));
+                }
+
+                buffer = new char[length + 1];
+            }
+        }
     }
 
     internal static EntryKind GetKind(uint attributes, uint reparseTag)

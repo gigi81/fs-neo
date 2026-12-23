@@ -107,6 +107,9 @@ internal static unsafe partial class Kernel32
     [LibraryImport(Library, EntryPoint = "GetSystemWindowsDirectoryW", SetLastError = true)]
     public static partial uint GetSystemWindowsDirectory(char* buffer, uint length);
 
+    [LibraryImport(Library, EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
+    public static partial uint GetFinalPathName(SafeHandle file, char* buffer, uint length, uint flags);
+
     [LibraryImport(Library, EntryPoint = "GetLogicalDrives", SetLastError = true)]
     public static partial uint GetLogicalDrives();
 }
