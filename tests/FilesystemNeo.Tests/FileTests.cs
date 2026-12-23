@@ -2,7 +2,10 @@ using FilesystemNeo.Abstractions;
 
 namespace FilesystemNeo.Tests;
 
-public class FileTests : FilesystemTest
+[Arguments(FilesystemKind.Native)]
+[Arguments(FilesystemKind.InMemory)]
+[Arguments(FilesystemKind.Overlay)]
+public class FileTests(FilesystemKind kind) : FilesystemTest(kind)
 {
     private IFile File => Temp.File("file.txt");
 
@@ -42,7 +45,7 @@ public class FileTests : FilesystemTest
     {
         var error = (await FluentActions.Awaiting(() => File.OpenRead()).Should().ThrowAsync<FileSystemException>()).Which;
         error.Path.Should().Be(File.Path);
-        error.NativeErrorCode.Should().Be(2); // Both ENOENT and ERROR_FILE_NOT_FOUND.
+        error.NativeErrorCode.Should().Be(FileSystem is OsFilesystem ? 2 : 0); // Both ENOENT and ERROR_FILE_NOT_FOUND.
         error.Message.Should().Contain(File.Path);
     }
 
@@ -125,6 +128,31 @@ public class FileTests : FilesystemTest
     }
 
     [Test]
+    public async Task CopyTo_keeps_the_time_of_the_last_change()
+    {
+        await Write(File, "content");
+        await Task.Delay(50);
+        await File.CopyTo(Temp.File("copy"));
+        (await Temp.File("copy").GetInfo()).LastModified.Should().Be((await File.GetInfo()).LastModified);
+    }
+
+    [Test]
+    public async Task CopyTo_makes_an_independent_file()
+    {
+        await Write(File, "content");
+        await File.CopyTo(Temp.File("copy"));
+        await using (var stream = await File.OpenWrite())
+        {
+            await stream.WriteAsync("C"u8.ToArray());
+        }
+
+        await File.CopyTo(Temp.File("second"));
+        await File.Delete();
+        (await Read(Temp.File("copy"))).Should().Be("content");
+        (await Read(Temp.File("second"))).Should().Be("Content");
+    }
+
+    [Test]
     public async Task CopyTo_only_overwrites_if_asked()
     {
         var copy = Temp.File("copy");
@@ -151,6 +179,15 @@ public class FileTests : FilesystemTest
         await File.MoveTo(Temp.File("moved"));
         (await File.Exists()).Should().BeFalse();
         (await Read(Temp.File("moved"))).Should().Be("content");
+    }
+
+    [Test]
+    public async Task MoveTo_itself_does_nothing()
+    {
+        await Write(File, "content");
+        await File.MoveTo(File);
+        await File.MoveTo(File, overwrite: true);
+        (await Read(File)).Should().Be("content");
     }
 
     [Test]

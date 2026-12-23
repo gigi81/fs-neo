@@ -4,9 +4,16 @@ using FilesystemNeo.Abstractions;
 namespace FilesystemNeo.Tests;
 
 /// <summary>Gives each test its own empty directory.</summary>
-public abstract class FilesystemTest
+public abstract class FilesystemTest(FilesystemKind kind)
 {
-    protected static IFileSystem FileSystem => NativeFilesystem.Current;
+    private IDirectory? _untouched;
+
+    protected BaseFilesystem FileSystem { get; } = kind switch
+    {
+        FilesystemKind.Native => NativeFilesystem.Current,
+        FilesystemKind.InMemory => new InMemoryFilesystem(),
+        _ => new OverlayFilesystem(),
+    };
 
     protected IDirectory Temp { get; private set; } = null!;
 
@@ -15,13 +22,25 @@ public abstract class FilesystemTest
     {
         var parent = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "TEMP" : "TMPDIR") ?? "/tmp";
         Temp = FileSystem.DirectoryFromPath(parent).SubDirectory("fs-neo-" + Guid.NewGuid().ToString("N"));
+        if (kind == FilesystemKind.Overlay)
+        {
+            // Half of the point of an overlay is what does not happen below it.
+            _untouched = NativeFilesystem.Current.DirectoryFromPath(Temp.Path);
+            await _untouched.Create();
+        }
+
         await Temp.Create();
     }
 
     [After(Test)]
     public async Task DeleteTempDirectory()
     {
-        if (await Temp.Exists())
+        if (_untouched is not null)
+        {
+            // Not recursive, so this fails if anything was written there.
+            await _untouched.Delete();
+        }
+        else if (await Temp.Exists())
         {
             await Temp.Delete(recursive: true);
         }

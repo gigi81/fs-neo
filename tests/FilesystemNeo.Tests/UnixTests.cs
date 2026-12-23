@@ -4,7 +4,7 @@ namespace FilesystemNeo.Tests;
 
 /// <summary>Checks that need links, permissions or an independent program to compare with.</summary>
 [ExcludeOn(TUnit.Core.Enums.OS.Windows)]
-public class UnixTests : FilesystemTest
+public class UnixTests() : FilesystemTest(FilesystemKind.Native)
 {
     [Test]
     public async Task Other_programs_agree_on_the_content()
@@ -140,7 +140,7 @@ public class UnixTests : FilesystemTest
         (await CountDescriptors()).Should().BeLessThan(before + 50);
     }
 
-    private static async Task<int> CountDescriptors() =>
+    private async Task<int> CountDescriptors() =>
         await FileSystem.DirectoryFromPath("/dev/fd").GetEntries().CountAsync();
 
     private Task<string> Mode(string name) =>
