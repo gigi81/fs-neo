@@ -1,0 +1,56 @@
+using System.Runtime.InteropServices;
+using FileSystemNeo.Unix;
+
+namespace FileSystemNeo;
+
+public sealed unsafe partial class MacFileSystem
+{
+    private static partial class Native
+    {
+        // The mode is a variadic argument. On Apple's ARM64 those always go on the stack, unlike normal arguments that
+        // only end up there when the eight registers are taken: hence the padding.
+        [LibraryImport(Libc.Library, EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int OpenArm64(
+            string path, int flags, nint pad2, nint pad3, nint pad4, nint pad5, nint pad6, nint pad7, nuint mode);
+
+        [LibraryImport(Libc.Library, EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int OpenX64(string path, int flags, uint mode);
+
+        // Never used to create files, so there is no variadic argument to pass.
+        [LibraryImport(Libc.Library, EntryPoint = "openat", SetLastError = true)]
+        public static partial int OpenAt(int directory, byte* name, int flags);
+
+        [LibraryImport(Libc.Library, EntryPoint = "stat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int Stat(string path, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "stat$INODE64", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int StatX64(string path, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "lstat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int LStat(string path, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "lstat$INODE64", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int LStatX64(string path, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "fstat", SetLastError = true)]
+        public static partial int FStat(SafeHandle fd, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "fstat$INODE64", SetLastError = true)]
+        public static partial int FStatX64(SafeHandle fd, StatBuffer* buffer);
+
+        [LibraryImport(Libc.Library, EntryPoint = "fdopendir", SetLastError = true)]
+        public static partial nint OpenDirectoryStream(int fd);
+
+        [LibraryImport(Libc.Library, EntryPoint = "fdopendir$INODE64", SetLastError = true)]
+        public static partial nint OpenDirectoryStreamX64(int fd);
+
+        [LibraryImport(Libc.Library, EntryPoint = "readdir", SetLastError = true)]
+        public static partial DirectoryEntry* ReadDirectory(SafeHandle directory);
+
+        [LibraryImport(Libc.Library, EntryPoint = "readdir$INODE64", SetLastError = true)]
+        public static partial DirectoryEntry* ReadDirectoryX64(SafeHandle directory);
+
+        [LibraryImport(Libc.Library, EntryPoint = "renamex_np", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int RenameExtended(string source, string destination, uint flags);
+    }
+}

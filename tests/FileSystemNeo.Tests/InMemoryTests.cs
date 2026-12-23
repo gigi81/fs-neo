@@ -1,0 +1,66 @@
+using FileSystemNeo.Abstractions;
+
+namespace FileSystemNeo.Tests;
+
+public class InMemoryTests
+{
+    [Test]
+    public async Task Instances_are_independent()
+    {
+        var first = new InMemoryFileSystem();
+        await first.FileFromPath("/file").Create();
+        (await new InMemoryFileSystem().FileFromPath("/file").Exists()).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task Operations_complete_synchronously()
+    {
+        var file = new InMemoryFileSystem().FileFromPath("/file");
+        file.Create().IsCompletedSuccessfully.Should().BeTrue();
+        var opening = file.OpenReadWrite();
+        opening.IsCompletedSuccessfully.Should().BeTrue();
+        await using var stream = await opening;
+        stream.WriteAsync(new byte[10]).IsCompletedSuccessfully.Should().BeTrue();
+        stream.Position = 0;
+        stream.ReadAsync(new byte[10]).IsCompletedSuccessfully.Should().BeTrue();
+        file.Size().IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task Names_are_case_sensitive_and_paths_start_from_the_root()
+    {
+        var fileSystem = new InMemoryFileSystem();
+        await fileSystem.FileFromPath("a").Create();
+        await fileSystem.FileFromPath("/A").Create();
+        (await fileSystem.Root.GetFiles().Select(f => f.Path).ToListAsync()).Should().BeEquivalentTo("/a", "/A");
+    }
+
+    [Test]
+    public async Task Files_can_be_copied_and_moved_to_another_filesystem()
+    {
+        var source = new InMemoryFileSystem().FileFromPath("/file");
+        await using (var stream = await source.OpenWrite())
+        {
+            await stream.WriteAsync("content"u8.ToArray());
+        }
+
+        var other = new InMemoryFileSystem();
+        await source.CopyTo(other.FileFromPath("/copy"));
+        await source.MoveTo(other.FileFromPath("/moved"));
+        (await source.Exists()).Should().BeFalse();
+        (await other.FileFromPath("/copy").Size()).Should().Be(7);
+        (await other.FileFromPath("/moved").Size()).Should().Be(7);
+        await other.Root.SubDirectory("dir").Create();
+        other.Root.SubDirectory("dir").Invoking(d => { _ = d.MoveTo(new InMemoryFileSystem().Root.SubDirectory("dir")); })
+            .Should().Throw<NotSupportedException>();
+    }
+
+    [Test]
+    public async Task A_directory_cannot_be_moved_inside_itself()
+    {
+        var directory = new InMemoryFileSystem().DirectoryFromPath("/a");
+        await directory.SubDirectory("b").Create();
+        await directory.Awaiting(d => d.MoveTo(d.SubDirectory("b").SubDirectory("c"))).Should().ThrowAsync<FileSystemException>();
+        (await directory.SubDirectory("b").Exists()).Should().BeTrue();
+    }
+}

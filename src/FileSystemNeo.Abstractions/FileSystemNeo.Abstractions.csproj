@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>The interfaces of FileSystemNeo, an async-first filesystem library.</Description>
+  </PropertyGroup>
+</Project>

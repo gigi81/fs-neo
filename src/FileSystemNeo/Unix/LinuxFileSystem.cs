@@ -1,0 +1,115 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using FileSystemNeo.Unix;
+
+namespace FileSystemNeo;
+
+/// <summary>The filesystem of Linux.</summary>
+/// <remarks>Requires a 64-bit process and a C library with <c>statx</c>: glibc 2.28 or a recent musl.</remarks>
+[SupportedOSPlatform("linux")]
+public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
+{
+    private const int CurrentDirectory = -100; // AT_FDCWD
+    private const int ENOSYS = 38;
+
+    /// <summary>Creates the filesystem.</summary>
+    /// <exception cref="PlatformNotSupportedException">The process is not running on Linux.</exception>
+    public LinuxFileSystem()
+        : base(GetConstants())
+    {
+        // On 32-bit platforms file offsets and other types have a different size.
+        if (!OperatingSystem.IsLinux() || !Environment.Is64BitProcess)
+        {
+            throw new PlatformNotSupportedException();
+        }
+    }
+
+    private static UnixConstants GetConstants()
+    {
+        // Most values are universal, but these two are not.
+        var isArmLike = RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Ppc64le;
+        return new UnixConstants
+        {
+            Append = 0x400,
+            Create = 0x40,
+            Exclusive = 0x80,
+            CloseOnExec = 0x80000,
+            Directory = isArmLike ? 0x4000 : 0x10000,
+            NoFollow = isArmLike ? 0x8000 : 0x20000,
+            RemoveDirectory = 0x200,
+            ENAMETOOLONG = 36,
+            ENOTEMPTY = 39,
+            ELOOP = 40,
+            ENOTSUP = 95,
+            ENOSYS = ENOSYS,
+            EDQUOT = 122,
+            EWOULDBLOCK = 11,
+        };
+    }
+
+    internal override StringComparer NameComparer => StringComparer.Ordinal;
+
+    private protected override int Open(string path, int flags, uint mode) => Native.Open(path, flags, mode);
+
+    private protected override int OpenAt(int directory, byte* name, int flags) => Native.OpenAt(directory, name, flags, 0);
+
+    private protected override bool TryStat(out UnixStat stat, string? path, DescriptorHandle? handle, bool followLinks)
+    {
+        // statx, unlike stat, has the same layout on all architectures and can return the creation time.
+        const int AT_SYMLINK_NOFOLLOW = 0x100;
+        const int AT_EMPTY_PATH = 0x1000;
+        const uint STATX_BASIC_STATS = 0x7FF;
+        const uint STATX_BTIME = 0x800;
+
+        StatBuffer buffer;
+        var result = path is null
+            ? Native.StatHandle(handle!, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_BTIME, &buffer)
+            : Native.StatPath(
+                CurrentDirectory, path, followLinks ? 0 : AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &buffer);
+        stat = result != 0
+            ? default
+            : new UnixStat(
+                buffer.Mode,
+                (long)buffer.Size,
+                ((ulong)buffer.DeviceMajor << 32) | buffer.DeviceMinor,
+                buffer.Inode,
+                UnixStat.ToTime(buffer.ModifiedSeconds, buffer.ModifiedNanoseconds),
+                UnixStat.ToTime(buffer.AccessedSeconds, buffer.AccessedNanoseconds),
+                (buffer.Mask & STATX_BTIME) != 0 ? UnixStat.ToTime(buffer.CreatedSeconds, buffer.CreatedNanoseconds) : null);
+        return result == 0;
+    }
+
+    private protected override bool CanLockShared(DescriptorHandle handle, bool canRead)
+    {
+        // Linux emulates flock on network filesystems with locks that need read access, or that then block the writes.
+        const uint NFS = 0x6969;
+        const uint SMB = 0x517B;
+        const uint SMB2 = 0xFE534D42;
+        const uint CIFS = 0xFF534D42;
+
+        var buffer = stackalloc long[32]; // More than enough for a struct statfs, which starts with the type.
+        return canRead || Native.StatFileSystem(handle, buffer) != 0 || (uint)buffer[0] is not (NFS or SMB or SMB2 or CIFS);
+    }
+
+    private protected override nint OpenDirectoryStream(int fd) => Native.OpenDirectoryStream(fd);
+
+    private protected override bool TryReadDirectory(DirectoryHandle directory, out RawDirectoryEntry entry)
+    {
+        var raw = Native.ReadDirectory(directory);
+        entry = raw == null ? default : new RawDirectoryEntry(raw->Name, raw->Type);
+        return raw != null;
+    }
+
+    private protected override int RenameNoReplace(string source, string destination)
+    {
+        const uint RENAME_NOREPLACE = 1;
+        try
+        {
+            return Check(Native.RenameAt2(CurrentDirectory, source, CurrentDirectory, destination, RENAME_NOREPLACE));
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return ENOSYS; // Older versions of musl lack this function.
+        }
+    }
+}

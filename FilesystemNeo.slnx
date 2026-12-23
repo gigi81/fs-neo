@@ -1,9 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/FilesystemNeo.Abstractions/FilesystemNeo.Abstractions.csproj" />
-    <Project Path="src/FilesystemNeo/FilesystemNeo.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/FilesystemNeo.Tests/FilesystemNeo.Tests.csproj" />
-  </Folder>
-</Solution>
