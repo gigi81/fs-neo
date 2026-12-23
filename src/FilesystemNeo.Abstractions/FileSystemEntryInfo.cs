@@ -1,0 +1,29 @@
+namespace FilesystemNeo.Abstractions;
+
+/// <summary>A snapshot of the metadata of a file or directory.</summary>
+public readonly record struct FileSystemEntryInfo
+{
+    public required FileSystemEntryType Type { get; init; }
+
+    /// <summary>Whether the path itself is a symbolic link. All the other values describe its target.</summary>
+    public required bool IsSymbolicLink { get; init; }
+
+    /// <summary>Size in bytes. Only meaningful for files.</summary>
+    public required long Size { get; init; }
+
+    public required DateTimeOffset LastModified { get; init; }
+
+    public required DateTimeOffset LastAccessed { get; init; }
+
+    /// <summary>Creation time, or <see langword="null"/> when the filesystem does not record it.</summary>
+    public required DateTimeOffset? Created { get; init; }
+}
+
+public enum FileSystemEntryType
+{
+    File,
+    Directory,
+
+    /// <summary>A device, pipe, socket or other special file.</summary>
+    Other,
+}
