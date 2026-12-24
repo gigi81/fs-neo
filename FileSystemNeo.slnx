@@ -8,6 +8,7 @@
     <Project Path="src/FileSystemNeo/FileSystemNeo.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/FileSystemNeo.Extensions.DependencyInjection.Tests/FileSystemNeo.Extensions.DependencyInjection.Tests.csproj" />
     <Project Path="tests/FileSystemNeo.Tests/FileSystemNeo.Tests.csproj" />
   </Folder>
 </Solution>

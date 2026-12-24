@@ -1,9 +1,9 @@
 using FileSystemNeo.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace FileSystemNeo.Tests;
+namespace FileSystemNeo.Extensions.DependencyInjection.Tests;
 
-public class DependencyInjectionTests
+public class ServiceCollectionTests
 {
     [Test]
     public void The_native_filesystem_is_the_one_of_the_OS() =>

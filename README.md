@@ -131,6 +131,7 @@ dotnet run -c Release --project benchmarks/FileSystemNeo.Benchmarks -- --filter 
 | `src/FileSystemNeo` | the implementations |
 | `src/FileSystemNeo.Extensions.DependencyInjection` | the registration with `Microsoft.Extensions.DependencyInjection` |
 | `tests/FileSystemNeo.Tests` | the tests, which run on Linux, Windows and macOS in CI |
+| `tests/FileSystemNeo.Extensions.DependencyInjection.Tests` | the tests of the registration |
 | `benchmarks/FileSystemNeo.Benchmarks` | the comparison with `System.IO` ([BenchmarkDotNet](https://benchmarkdotnet.org/)) |
 
 ## License
