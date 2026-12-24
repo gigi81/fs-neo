@@ -9,6 +9,12 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
     /// <summary>How many entries to read for each trip to the thread pool.</summary>
     private const int BatchSize = 128;
 
+    /// <summary>
+    /// How many milliseconds to look for more entries when there are some already. Without a limit, those of a search that
+    /// finds little would only be seen at its end.
+    /// </summary>
+    private const int BatchDuration = 50;
+
     private static readonly ListOptions Everything = new();
 
     protected override bool IsDirectory => true;
@@ -130,22 +136,22 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
         ListOptions options, Action<WalkedEntry, List<T>> add, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var walker = new DirectoryWalker(FileSystem, Path, options);
-        List<T> batch;
-        do
+        while (!walker.IsFinished)
         {
-            batch = await FileSystem.Run(ReadBatch, cancellationToken).ConfigureAwait(false);
+            var batch = await FileSystem.Run(ReadBatch, cancellationToken).ConfigureAwait(false);
             foreach (var entry in batch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return entry;
             }
         }
-        while (batch.Count == BatchSize);
 
         List<T> ReadBatch()
         {
             var entries = new List<T>();
-            while (entries.Count < BatchSize && walker.TryRead(out var entry, cancellationToken))
+            var deadline = Environment.TickCount64 + BatchDuration;
+            while (entries.Count < BatchSize
+                && walker.TryRead(out var entry, cancellationToken, entries.Count > 0 ? deadline : long.MaxValue))
             {
                 add(entry, entries);
             }
