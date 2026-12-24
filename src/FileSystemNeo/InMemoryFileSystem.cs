@@ -40,24 +40,25 @@ public sealed class InMemoryFileSystem : VirtualFileSystem
     internal override void ValidateName(string name) => UnixPath.ValidateName(name);
 
     // There is nothing to wait for, so there is no need for another thread.
-    internal override ValueTask<T> Run<T>(Func<T> operation, CancellationToken cancellationToken)
+    internal override ValueTask<TResult> Run<TState, TResult>(
+        TState state, Func<TState, TResult> operation, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            return ValueTask.FromCanceled<T>(cancellationToken);
+            return ValueTask.FromCanceled<TResult>(cancellationToken);
         }
 
         try
         {
-            return ValueTask.FromResult(operation());
+            return ValueTask.FromResult(operation(state));
         }
         catch (OperationCanceledException e) when (e.CancellationToken.IsCancellationRequested)
         {
-            return ValueTask.FromCanceled<T>(e.CancellationToken);
+            return ValueTask.FromCanceled<TResult>(e.CancellationToken);
         }
         catch (Exception e)
         {
-            return ValueTask.FromException<T>(e);
+            return ValueTask.FromException<TResult>(e);
         }
     }
 }

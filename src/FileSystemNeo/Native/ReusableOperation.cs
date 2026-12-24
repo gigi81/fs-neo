@@ -3,12 +3,13 @@ using System.Threading.Tasks.Sources;
 namespace FileSystemNeo.Native;
 
 /// <summary>
-/// An asynchronous read or write that can be used again once its result was taken, so that most of them allocate nothing.
+/// An asynchronous operation that can be used again once its result was taken, so that most of them allocate nothing.
 /// </summary>
-internal abstract class ReusableOperation : IValueTaskSource<int>, IValueTaskSource
+/// <typeparam name="T">The type of the result.</typeparam>
+internal abstract class ReusableOperation<T> : IValueTaskSource<T>, IValueTaskSource
 {
     // Continuations run where the operation completes, which is always the thread pool.
-    private ManualResetValueTaskSourceCore<int> _source;
+    private ManualResetValueTaskSourceCore<T> _source;
 
     protected short Version => _source.Version;
 
@@ -17,7 +18,7 @@ internal abstract class ReusableOperation : IValueTaskSource<int>, IValueTaskSou
     public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
         _source.OnCompleted(continuation, state, token, flags);
 
-    public int GetResult(short token)
+    public T GetResult(short token)
     {
         // Whoever awaits twice gets an exception here, before being able to disturb the next use.
         if (_source.GetStatus(token) == ValueTaskSourceStatus.Pending)
@@ -43,7 +44,7 @@ internal abstract class ReusableOperation : IValueTaskSource<int>, IValueTaskSou
 
     // Nothing of this object can be touched after these, as it may be in use again.
 
-    protected void Complete(int result) => _source.SetResult(result);
+    protected void Complete(T result) => _source.SetResult(result);
 
     protected void Fail(Exception exception) => _source.SetException(exception);
 }

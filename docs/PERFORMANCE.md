@@ -53,10 +53,10 @@ warm-up iterations. Smaller is better. The ratio is to the baseline: .NET async 
 | List 1,000 files | 196 µs | 311 µs | 1.59 | 117 / 214 KB |
 | List 1,000 files in a tree | 401 µs | 632 µs | 1.58 | 141 / 255 KB |
 | List 1,000 files with metadata | 831 µs | 984 µs | 1.18 | 352 / 624 KB |
-| Exists | 0.48 µs | 1.47 µs | 3.07 | 0 / 136 B |
-| Get the metadata | 0.60 µs | 1.64 µs | 2.73 | 232 / 632 B |
-| Create and delete | 5.3 µs | 15.9 µs | 3.00 | 160 / 747 B |
-| Move | 3.3 µs | 4.2 µs | 1.30 | 0 / 326 B |
+| Exists | 0.48 µs | 1.47 µs | 3.07 | 0 / 0 B |
+| Get the metadata | 0.60 µs | 1.64 µs | 2.73 | 232 / 328 B |
+| Create and delete | 5.3 µs | 15.9 µs | 3.00 | 160 / 615 B |
+| Move | 3.3 µs | 4.2 µs | 1.30 | 0 / 257 B |
 | Copy over a file, 1 MB | 1,030 µs | 1,025 µs | 0.99 | 128 / 1,024 B |
 
 ### Notes on the numbers
@@ -66,8 +66,10 @@ warm-up iterations. Smaller is better. The ratio is to the baseline: .NET async 
   day to day: only compare numbers of the same run.
 - Only Linux was measured. Windows has asynchronous I/O of its own, and may be very different.
 - Whole files of 1 MB, random access and copies take about the same time as with .NET.
-- Small operations on entries take 1 to 11 µs longer than the synchronous calls of .NET. The trip to the thread pool is the
-  obvious suspect, but how much of it that is was not measured.
+- Small operations on entries take 1 to 11 µs longer than the synchronous calls of .NET. For `Exists` that is the trip to the
+  thread pool: the call to the system by itself takes as long as `File.Exists`.
+- The allocations of `Exists`, the metadata, create and delete, and move were measured again after they were reduced. Their times
+  were not updated, as they did not change beyond the noise.
 
 ## What the measurements led to
 
@@ -77,3 +79,10 @@ warm-up iterations. Smaller is better. The ratio is to the baseline: .NET async 
 - **Copies on Linux are made by the kernel** (`copy_file_range`), and only go through a buffer when it cannot. Run side by side, that
   is 5 to 10 percent faster for a cached file of 1 MB on ext4, which is within the noise. It should matter more on the filesystems
   that can share the content between files (Btrfs, XFS) or copy it on the server (NFS), but none of these was measured.
+- **Calls that run on the thread pool reuse their objects** too. `Exists` used to allocate 136 bytes on Linux, and now nothing.
+  On Windows about 200 are left, for a handle and for the path in the form that Windows needs. It is not faster in any way that matters: the gain is less work for the garbage collector.
+- **There is no thread pool of our own.** A prototype with 16 threads took about twice as long for each `File.Exists`, one at a time
+  (2.1 instead of 1.1 µs) and 16 at once (0.8 instead of 0.3 µs), because the result has to go back to the pool of .NET: otherwise
+  the code of the caller would run on, and could block, the threads for I/O. It does win when the disk is slow: with 200 calls of
+  100 ms, other work waited up to 100 ms for a thread of the shared pool, and not at all with separate threads. Programs that expect
+  that, for example on network drives, can raise `ThreadPool.SetMinThreads`.

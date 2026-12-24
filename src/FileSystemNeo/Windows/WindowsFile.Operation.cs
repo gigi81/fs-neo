@@ -11,7 +11,7 @@ internal sealed partial class WindowsFile
     /// The native structure must outlive both the completion and any attempt to cancel. These run concurrently with
     /// <see cref="Start"/>, so whichever finishes last between it and the completion does the cleanup.
     /// </remarks>
-    private sealed unsafe class Operation : ReusableOperation, IDisposable
+    private sealed unsafe class Operation : ReusableOperation<int>, IDisposable
     {
         private readonly WindowsFile _file;
         private readonly PreAllocatedOverlapped _preallocated;

@@ -5,7 +5,7 @@ namespace FileSystemNeo.Unix;
 internal sealed partial class UnixFile
 {
     /// <summary>A read or write that runs on the thread pool.</summary>
-    private sealed class Operation(UnixFile file) : ReusableOperation, IThreadPoolWorkItem
+    private sealed class Operation(UnixFile file) : ReusableOperation<int>, IThreadPoolWorkItem
     {
         private Memory<byte> _destination;
         private ReadOnlyMemory<byte> _source;

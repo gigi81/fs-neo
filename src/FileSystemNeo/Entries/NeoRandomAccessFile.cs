@@ -10,7 +10,7 @@ internal sealed class NeoRandomAccessFile(BaseFileSystem fileSystem, NativeFile 
     public ValueTask<long> GetLength(CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        return fileSystem.Run(file.GetLength, cancellationToken);
+        return fileSystem.Run(file, static file => file.GetLength(), cancellationToken);
     }
 
     public Task SetLength(long length, CancellationToken cancellationToken = default)
