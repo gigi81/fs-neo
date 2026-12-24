@@ -91,7 +91,7 @@ internal class NeoFile(BaseFileSystem fileSystem, string path) : NeoEntry(fileSy
     }
 
     public ValueTask<long> Size(CancellationToken cancellationToken = default) =>
-        FileSystem.Run(() => ReadInfo().Size, cancellationToken);
+        FileSystem.Run(this, static file => file.ReadInfo().Size, cancellationToken);
 
     private bool IsNative(IFile destination) => destination is NeoFile file && FileSystem.HasSameFilesAs(file.FileSystem);
 

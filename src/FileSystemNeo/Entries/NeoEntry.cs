@@ -14,10 +14,10 @@ internal abstract class NeoEntry(BaseFileSystem fileSystem, string path) : IFile
     public IDirectory? Parent => FileSystem.GetParentPath(Path) is { } parent ? new NeoDirectory(FileSystem, parent) : null;
 
     public ValueTask<bool> Exists(CancellationToken cancellationToken = default) =>
-        FileSystem.Run(CheckExists, cancellationToken);
+        FileSystem.Run(this, static entry => entry.CheckExists(), cancellationToken);
 
     public ValueTask<FileSystemEntryInfo> GetInfo(CancellationToken cancellationToken = default) =>
-        FileSystem.Run(ReadInfo, cancellationToken);
+        FileSystem.Run(this, static entry => entry.ReadInfo(), cancellationToken);
 
     public Task SetTimes(
         DateTimeOffset? lastModified = null,
@@ -49,7 +49,7 @@ internal abstract class NeoEntry(BaseFileSystem fileSystem, string path) : IFile
     }
 
     public ValueTask<string?> GetLinkTarget(CancellationToken cancellationToken = default) =>
-        FileSystem.Run(() => FileSystem.ReadLink(Path), cancellationToken);
+        FileSystem.Run(this, static entry => entry.FileSystem.ReadLink(entry.Path), cancellationToken);
 
     public override string ToString() => Path;
 

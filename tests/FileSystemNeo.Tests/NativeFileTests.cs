@@ -45,6 +45,57 @@ public class NativeFileTests() : FileSystemTest(FileSystemKind.Native)
         allocated.Should().BeLessThan(300);
     }
 
+    [Test]
+    [NotInParallel]
+    public async Task Examining_entries_reuses_the_same_objects()
+    {
+        var file = Temp.File("file");
+        await Write(file, "content");
+        await using var open = await file.OpenRandomAccess();
+        var allocated = await MeasureAllocations(async count =>
+        {
+            for (var i = 0; i < count; i++)
+            {
+                _ = await file.Exists();
+                _ = await open.GetLength();
+            }
+        });
+        allocated.Should().BeLessThan(32); // Two objects for each call would be hundreds.
+    }
+
+    [Test]
+    public async Task Calls_at_the_same_time_do_not_mix_their_results()
+    {
+        await Write(Temp.File("file"), "content");
+        var present = Temp.File("file");
+        var missing = Temp.File("missing");
+        await Task.WhenAll(Enumerable.Range(0, 32).Select(async worker =>
+        {
+            for (var i = 0; i < 500; i++)
+            {
+                var calls = new[] { present.Exists(), missing.Exists(), present.Exists() };
+                (await calls[0]).Should().BeTrue();
+                (await calls[1]).Should().BeFalse();
+                await FluentActions.Awaiting(async () => await missing.Size()).Should().ThrowAsync<FileSystemException>();
+                (await present.Size()).Should().Be(7);
+                (await calls[2]).Should().BeTrue();
+                if (worker % 4 == 0)
+                {
+                    using var cancellation = new CancellationTokenSource();
+                    var cancelled = present.Exists(cancellation.Token);
+                    cancellation.Cancel();
+                    try
+                    {
+                        (await cancelled).Should().BeTrue(); // Too late to cancel.
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }
+            }
+        }));
+    }
+
     /// <summary>Gets how many bytes are allocated on average by each repetition of an action, which is given how many to do.</summary>
     /// <remarks>Counts the whole process, as the work is done by other threads.</remarks>
     private static async Task<long> MeasureAllocations(Func<int, Task> repeat)

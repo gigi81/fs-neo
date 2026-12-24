@@ -9,7 +9,7 @@ namespace FileSystemNeo;
 /// <summary>What all the implementations have in common.</summary>
 /// <remarks>
 /// The internal operations are synchronous, because no OS offers asynchronous versions of most of them. The entries use
-/// <see cref="Run{T}"/> to call them.
+/// <see cref="Run{TState, TResult}"/> to call them.
 /// </remarks>
 public abstract class BaseFileSystem : IFileSystem
 {
@@ -108,13 +108,20 @@ public abstract class BaseFileSystem : IFileSystem
     }
 
     /// <summary>Runs a blocking operation on the thread pool, unless the implementation knows better.</summary>
-    internal virtual ValueTask<T> Run<T>(Func<T> operation, CancellationToken cancellationToken) =>
-        new(Task.Run(operation, cancellationToken));
+    /// <remarks>Pass a static function, and what it needs as the state, to allocate nothing.</remarks>
+    internal virtual ValueTask<TResult> Run<TState, TResult>(
+        TState state, Func<TState, TResult> operation, CancellationToken cancellationToken) =>
+        ReusableCall<TState, TResult>.Start(state, operation, cancellationToken);
 
-    /// <inheritdoc cref="Run{T}"/>
+    /// <inheritdoc cref="Run{TState, TResult}"/>
+    internal ValueTask<T> Run<T>(Func<T> operation, CancellationToken cancellationToken) =>
+        Run(operation, static operation => operation(), cancellationToken);
+
+    /// <inheritdoc cref="Run{TState, TResult}"/>
     internal Task Run(Action operation, CancellationToken cancellationToken) =>
         Run(
-            () =>
+            operation,
+            static operation =>
             {
                 operation();
                 return true;
