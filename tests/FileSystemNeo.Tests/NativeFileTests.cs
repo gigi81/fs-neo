@@ -9,32 +9,51 @@ public class NativeFileTests() : FileSystemTest(FileSystemKind.Native)
 
     [Test]
     [NotInParallel]
-    public async Task Reads_and_writes_reuse_their_objects()
+    public async Task Random_access_reuses_its_objects()
     {
-        const int Count = 2000;
         var buffer = new byte[16];
-        await using var stream = await Temp.File("stream").OpenReadWrite();
-        await using var file = await Temp.File("random").OpenRandomAccess(ReadWrite);
-        await Run(100); // Fills the caches.
+        await using var file = await Temp.File("file").OpenRandomAccess(ReadWrite);
+        var allocated = await MeasureAllocations(async count =>
+        {
+            for (var i = 0; i < count; i++)
+            {
+                await file.Write(buffer, 0);
+                _ = await file.Read(buffer, 0);
+            }
+        });
+        allocated.Should().BeLessThan(32); // Two objects for each operation would be hundreds.
+    }
 
-        // Of the whole process, as the work is done by other threads. Two objects for each operation would be many more.
-        var before = GC.GetTotalAllocatedBytes(precise: true);
-        await Run(Count);
-        var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
-        (allocated / (4 * Count)).Should().BeLessThan(32);
-
-        async Task Run(int count)
+    [Test]
+    [NotInParallel]
+    public async Task Streams_reuse_most_of_their_objects()
+    {
+        var buffer = new byte[16];
+        await using var stream = await Temp.File("file").OpenReadWrite();
+        var allocated = await MeasureAllocations(async count =>
         {
             for (var i = 0; i < count; i++)
             {
                 stream.Position = 0;
                 await stream.WriteAsync(buffer);
                 stream.Position = 0;
-                await stream.ReadExactlyAsync(buffer);
-                await file.Write(buffer, 0);
-                _ = await file.Read(buffer, 0);
+                _ = await stream.ReadAsync(buffer); // ReadExactlyAsync would allocate by itself.
             }
-        }
+        });
+
+        // Part of them come from a cache of .NET that can miss when the work moves between threads. Without any reuse it is over 600.
+        allocated.Should().BeLessThan(300);
+    }
+
+    /// <summary>Gets how many bytes are allocated on average by each repetition of an action, which is given how many to do.</summary>
+    /// <remarks>Counts the whole process, as the work is done by other threads.</remarks>
+    private static async Task<long> MeasureAllocations(Func<int, Task> repeat)
+    {
+        const int Count = 5000;
+        await repeat(100); // Fills the caches.
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        await repeat(Count);
+        return (GC.GetTotalAllocatedBytes(precise: true) - before) / Count;
     }
 
     [Test]
