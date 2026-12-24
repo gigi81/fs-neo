@@ -1,19 +1,28 @@
 # FileSystemNeo
 
 [![Build](https://github.com/gigi81/fs-neo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gigi81/fs-neo/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/github/license/gigi81/fs-neo)](LICENSE.md)
+[![License: MIT](https://img.shields.io/github/license/gigi81/fs-neo)](https://github.com/gigi81/fs-neo/blob/main/LICENSE.md)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)
 
 An async-first filesystem library for .NET. It calls the APIs of Windows, Linux and macOS directly instead of going through
 `System.IO.File` and friends, and hides them behind interfaces, so that the same code can work on the disk, in memory, or on the
 disk without ever changing it.
 
-> **Status:** early development. The API may still change, and there are no packages on NuGet yet.
+> **Status:** early development. The API may still change before 1.0.
 
 ## Getting started
 
-Until there are packages, reference `src/FileSystemNeo/FileSystemNeo.csproj` from your project. Building the repository takes the
-SDK of .NET 11; the library itself targets .NET 10.
+```bash
+dotnet add package FileSystemNeo --prerelease
+```
+
+| Package | For |
+|---|---|
+| `FileSystemNeo` | the filesystems. It brings the next one |
+| `FileSystemNeo.Abstractions` | the interfaces, for libraries that leave the choice to who uses them |
+| `FileSystemNeo.Extensions.DependencyInjection` | the registration with `Microsoft.Extensions.DependencyInjection` |
+
+The packages are on NuGet from the first release on: if there is none yet, reference `src/FileSystemNeo/FileSystemNeo.csproj`.
 
 ```csharp
 using FileSystemNeo;
@@ -83,11 +92,11 @@ catch (FileSystemException e) when (e.Error == FileSystemError.NotFound)
 | `new OverlayFileSystem()` | the disk | memory | dry runs, and tests on real files |
 
 An overlay can be put on top of any of these, another overlay included. Write your code against `IFileSystem`, `IDirectory` and
-`IFile`, from the `FileSystemNeo.Abstractions` project, and it works on all of them.
+`IFile`, from the `FileSystemNeo.Abstractions` package, and it works on all of them.
 
 ### Dependency injection
 
-With the `FileSystemNeo.Extensions.DependencyInjection` project, an application can take an `IFileSystem` from its container:
+With the `FileSystemNeo.Extensions.DependencyInjection` package, an application can take an `IFileSystem` from its container:
 
 ```csharp
 services.AddNativeFileSystem();   // the disk
@@ -115,9 +124,11 @@ not exist does nothing. Some things to know:
 
 Reading and writing takes about as long as with the asynchronous API of .NET, and most reads and writes allocate nothing. Small
 operations, such as checking whether a file exists, take a few microseconds longer than the synchronous methods of .NET. The numbers,
-how they were measured and their limits are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+how they were measured and their limits are in [docs/PERFORMANCE.md](https://github.com/gigi81/fs-neo/blob/main/docs/PERFORMANCE.md).
 
 ## Building
+
+This takes the SDK of .NET 11; the library itself targets .NET 10.
 
 ```bash
 dotnet build
@@ -134,6 +145,22 @@ dotnet run -c Release --project benchmarks/FileSystemNeo.Benchmarks -- --filter 
 | `tests/FileSystemNeo.Extensions.DependencyInjection.Tests` | the tests of the registration |
 | `benchmarks/FileSystemNeo.Benchmarks` | the comparison with `System.IO` ([BenchmarkDotNet](https://benchmarkdotnet.org/)) |
 
+## Releasing
+
+Push a tag such as `v1.2.3`, or `v1.2.3-preview.1` for a prerelease, on a commit of `main` that passed CI:
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The `Publish` workflow tests, packs, tries the packages in a new program, publishes them to nuget.org and makes a GitHub release. The
+version comes from the tag. nuget.org has to trust the workflow, which is set up once:
+
+1. On nuget.org, add a [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) policy with the owner
+   `gigi81`, the repository `fs-neo` and the workflow file `publish.yml`.
+2. In the repository on GitHub, add the secret `NUGET_USER` with the name of the nuget.org profile. There is no API key.
+
 ## License
 
-[MIT](LICENSE.md)
+[MIT](https://github.com/gigi81/fs-neo/blob/main/LICENSE.md)

@@ -77,6 +77,9 @@ jobs:
       - name: Pack
         run: dotnet pack -c Release -o packages
 
+      - name: Install the packages in a new program
+        run: build/verify-packages.sh packages
+
       - name: Upload the packages
         uses: actions/upload-artifact@v7
         with:
