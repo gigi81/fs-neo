@@ -79,8 +79,8 @@ warm-up iterations. Smaller is better. The ratio is to the baseline: .NET async 
 - **Copies on Linux are made by the kernel** (`copy_file_range`), and only go through a buffer when it cannot. Run side by side, that
   is 5 to 10 percent faster for a cached file of 1 MB on ext4, which is within the noise. It should matter more on the filesystems
   that can share the content between files (Btrfs, XFS) or copy it on the server (NFS), but none of these was measured.
-- **Calls that run on the thread pool reuse their objects** too. `Exists` used to allocate 136 bytes, and now nothing. It is not
-  faster in any way that matters: the gain is less work for the garbage collector.
+- **Calls that run on the thread pool reuse their objects** too. `Exists` used to allocate 136 bytes on Linux, and now nothing.
+  On Windows about 200 are left, for a handle and for the path in the form that Windows needs. It is not faster in any way that matters: the gain is less work for the garbage collector.
 - **There is no thread pool of our own.** A prototype with 16 threads took about twice as long for each `File.Exists`, one at a time
   (2.1 instead of 1.1 µs) and 16 at once (0.8 instead of 0.3 µs), because the result has to go back to the pool of .NET: otherwise
   the code of the caller would run on, and could block, the threads for I/O. It does win when the disk is slow: with 200 calls of

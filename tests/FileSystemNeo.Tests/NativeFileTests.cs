@@ -47,20 +47,35 @@ public class NativeFileTests() : FileSystemTest(FileSystemKind.Native)
 
     [Test]
     [NotInParallel]
-    public async Task Examining_entries_reuses_the_same_objects()
+    public async Task Calls_on_the_thread_pool_reuse_the_same_objects()
     {
+        await Write(Temp.File("file"), "content");
+        await using var file = await Temp.File("file").OpenRandomAccess();
+        var allocated = await MeasureAllocations(async count =>
+        {
+            for (var i = 0; i < count; i++)
+            {
+                _ = await file.GetLength();
+            }
+        });
+        allocated.Should().BeLessThan(32); // Without any reuse it is over 100.
+    }
+
+    [Test]
+    [NotInParallel]
+    [ExcludeOn(TUnit.Core.Enums.OS.Windows)] // There, finding a file takes a handle and the path in another form.
+    public async Task Checking_whether_a_file_exists_does_not_allocate()
+    {
+        await Write(Temp.File("file"), "content");
         var file = Temp.File("file");
-        await Write(file, "content");
-        await using var open = await file.OpenRandomAccess();
         var allocated = await MeasureAllocations(async count =>
         {
             for (var i = 0; i < count; i++)
             {
                 _ = await file.Exists();
-                _ = await open.GetLength();
             }
         });
-        allocated.Should().BeLessThan(32); // Two objects for each call would be hundreds.
+        allocated.Should().BeLessThan(32);
     }
 
     [Test]
