@@ -2,6 +2,7 @@
 # Only the library, in src, is measured.
 ignore:
   - "tests/**/*"
+  - "benchmarks/**/*"
 codecov:
   notify:
     after_n_builds: 3 # One report for each system: until all are in, two of the implementations look untested.
