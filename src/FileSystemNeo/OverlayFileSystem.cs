@@ -1,3 +1,5 @@
+using FileSystemNeo.Abstractions;
+
 namespace FileSystemNeo;
 
 /// <summary>
@@ -10,7 +12,11 @@ namespace FileSystemNeo;
 /// were only partly overwritten here must not be modified there, or the result is a mix of the two.
 /// </para>
 /// <para>
-/// Permissions only matter for reading. Devices, pipes and the like cannot be written to, as that would have effects
+/// Permissions only matter for reading, and only those of the other filesystem: changes made here have no effect. A change
+/// made here to a file with several names (hard links) is only visible through the name that was used.
+/// </para>
+/// <para>
+/// Devices, pipes and the like cannot be written to, as that would have effects
 /// outside of the overlay. While a file is open here, it is locked for reading in the other filesystem.
 /// </para>
 /// </remarks>
@@ -30,6 +36,14 @@ public sealed class OverlayFileSystem : VirtualFileSystem
         : base(lower ?? throw new ArgumentNullException(nameof(lower))) => _lower = lower;
 
     internal override string RootPath => _lower.RootPath;
+
+    internal override string TempPath => _lower.TempPath;
+
+    internal override string Separators => _lower.Separators;
+
+    internal override bool HasPermissions => _lower.HasPermissions;
+
+    internal override FileSystemAttributes StoredAttributes => _lower.StoredAttributes;
 
     internal override StringComparer NameComparer => _lower.NameComparer;
 

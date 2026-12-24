@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using FileSystemNeo.Abstractions;
 using FileSystemNeo.Unix;
 
 namespace FileSystemNeo;
@@ -37,6 +38,8 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
             Directory = isArmLike ? 0x4000 : 0x10000,
             NoFollow = isArmLike ? 0x8000 : 0x20000,
             RemoveDirectory = 0x200,
+            CurrentDirectory = CurrentDirectory,
+            KeepTime = 0x3FFFFFFE,
             ENAMETOOLONG = 36,
             ENOTEMPTY = 39,
             ELOOP = 40,
@@ -75,7 +78,12 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
                 buffer.Inode,
                 UnixStat.ToTime(buffer.ModifiedSeconds, buffer.ModifiedNanoseconds),
                 UnixStat.ToTime(buffer.AccessedSeconds, buffer.AccessedNanoseconds),
-                (buffer.Mask & STATX_BTIME) != 0 ? UnixStat.ToTime(buffer.CreatedSeconds, buffer.CreatedNanoseconds) : null);
+                (buffer.Mask & STATX_BTIME) != 0 ? UnixStat.ToTime(buffer.CreatedSeconds, buffer.CreatedNanoseconds) : null)
+            {
+                UserId = buffer.UserId,
+                GroupId = buffer.GroupId,
+                LinkCount = buffer.LinkCount,
+            };
         return result == 0;
     }
 
@@ -89,6 +97,17 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
 
         var buffer = stackalloc long[32]; // More than enough for a struct statfs, which starts with the type.
         return canRead || Native.StatFileSystem(handle, buffer) != 0 || (uint)buffer[0] is not (NFS or SMB or SMB2 or CIFS);
+    }
+
+    internal override FileSystemAttributes StoredAttributes => FileSystemAttributes.None;
+
+    internal override void SetAttributes(string path, FileSystemAttributes attributes) =>
+        throw NotSupported(path, "attributes");
+
+    private protected override int Preallocate(DescriptorHandle handle, long size)
+    {
+        const int FALLOC_FL_KEEP_SIZE = 1;
+        return Check(Native.Allocate(handle, FALLOC_FL_KEEP_SIZE, 0, size));
     }
 
     private protected override nint OpenDirectoryStream(int fd) => Native.OpenDirectoryStream(fd);

@@ -44,8 +44,11 @@ public class InMemoryTests
             await stream.WriteAsync("content"u8.ToArray());
         }
 
+        var time = new DateTimeOffset(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await source.SetTimes(time);
         var other = new InMemoryFileSystem();
         await source.CopyTo(other.FileFromPath("/copy"));
+        (await other.FileFromPath("/copy").GetInfo()).LastModified.Should().Be(time);
         await source.MoveTo(other.FileFromPath("/moved"));
         (await source.Exists()).Should().BeFalse();
         (await other.FileFromPath("/copy").Size()).Should().Be(7);

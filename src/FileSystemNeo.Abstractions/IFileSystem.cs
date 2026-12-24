@@ -38,4 +38,23 @@ public interface IFileSystem
     /// <param name="path"><inheritdoc cref="DirectoryFromPath" path="/param[@name='path']/node()"/></param>
     /// <exception cref="ArgumentException">The path is not valid, or is a root.</exception>
     IFile FileFromPath(string path);
+
+    /// <summary>The directory for temporary files, as configured in the OS.</summary>
+    IDirectory TempDirectory { get; }
+
+    /// <summary>Creates an empty file in <see cref="TempDirectory"/>, with a name that is not in use.</summary>
+    /// <param name="prefix">What the name starts with, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The file. Dispose it to delete it.</returns>
+    /// <remarks>On Unix, only the current user can access it.</remarks>
+    /// <exception cref="ArgumentException">The prefix cannot be part of a name.</exception>
+    Task<ITempFile> CreateTempFile(string? prefix = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Creates an empty directory in <see cref="TempDirectory"/>, with a name that is not in use.</summary>
+    /// <param name="prefix">What the name starts with, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The directory. Dispose it to delete it with all its content.</returns>
+    /// <remarks>On Unix, only the current user can access it.</remarks>
+    /// <exception cref="ArgumentException">The prefix cannot be part of a name.</exception>
+    Task<ITempDirectory> CreateTempDirectory(string? prefix = null, CancellationToken cancellationToken = default);
 }

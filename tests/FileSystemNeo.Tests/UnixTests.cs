@@ -166,4 +166,64 @@ public class UnixTests() : FileSystemTest(FileSystemKind.Native)
 
     private Task<string> Mode(string name) =>
         Shell($"stat {(OperatingSystem.IsMacOS() ? "-f %Lp" : "-c %a")} {name}");
+
+    [Test]
+    public async Task Metadata_is_the_same_that_the_OS_reports()
+    {
+        await Shell("touch file && chmod 640 file && ln file other");
+        var info = await Temp.File("file").GetInfo();
+        info.LinkCount.Should().Be(2);
+        info.Id.Should().Be((await Temp.File("other").GetInfo()).Id);
+        ((int)info.Permissions!.Value).Should().Be(Convert.ToInt32("640", 8));
+        info.UserId.ToString().Should().Be(await Shell("id -u"));
+        info.Id!.Value.Index.ToString().Should().Be((await Shell("ls -i file")).Split(' ')[0]);
+    }
+
+    [Test]
+    public async Task Changes_are_seen_by_the_OS()
+    {
+        await Temp.File("file").Create();
+        await Temp.File("file").SetPermissions(UnixPermissions.UserRead | UnixPermissions.GroupRead);
+        await Temp.File("link").CreateSymbolicLink("file");
+        (await Shell("ls -l file | cut -c1-10")).Should().Be("-r--r-----");
+        (await Shell("readlink link")).Should().Be("file");
+    }
+
+    [Test]
+    public async Task Inaccessible_directories_can_be_skipped()
+    {
+        await Shell("mkdir -p open closed/inside && touch open/file && chmod 000 closed");
+        try
+        {
+            if (await Shell("ls closed >/dev/null 2>&1 && echo root || echo user") == "root")
+            {
+                return; // Permissions do not apply.
+            }
+
+            var options = new ListOptions { Recursive = true };
+            await ShouldFail(async () => await Temp.GetEntries(options).CountAsync(), FileSystemError.AccessDenied);
+            (await Temp.GetEntries(options with { IgnoreInaccessible = true }).Select(e => e.Name).ToListAsync())
+                .Should().BeEquivalentTo("open", "closed", "file");
+        }
+        finally
+        {
+            await Shell("chmod 700 closed");
+        }
+    }
+
+    [Test]
+    public async Task Impossible_preallocation_fails_without_leaving_the_file()
+    {
+        await ShouldFail(
+            () => Temp.File("huge").Open(new()
+            {
+                Mode = FileOpenMode.CreateNew, Access = FileOpenAccess.Write, PreallocationSize = 1L << 55,
+            }),
+            FileSystemError.NoSpace);
+        (await Temp.File("huge").Exists()).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task Special_files_have_no_random_access() =>
+        await ShouldFail(() => FileSystem.FileFromPath("/dev/null").OpenRandomAccess(), FileSystemError.NotSupported);
 }

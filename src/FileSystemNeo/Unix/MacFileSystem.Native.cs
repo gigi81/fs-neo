@@ -16,6 +16,20 @@ public sealed unsafe partial class MacFileSystem
         [LibraryImport(Libc.Library, EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
         public static partial int OpenX64(string path, int flags, uint mode);
 
+        // Variadic too.
+        [LibraryImport(Libc.Library, EntryPoint = "fcntl", SetLastError = true)]
+        public static partial int ControlArm64(
+            SafeHandle fd, int command, nint pad2, nint pad3, nint pad4, nint pad5, nint pad6, nint pad7, void* argument);
+
+        [LibraryImport(Libc.Library, EntryPoint = "fcntl", SetLastError = true)]
+        public static partial int ControlX64(SafeHandle fd, int command, void* argument);
+
+        [LibraryImport(Libc.Library, EntryPoint = "chflags", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int SetFlags(string path, uint flags);
+
+        [LibraryImport(Libc.Library, EntryPoint = "setattrlist", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial int SetAttributeList(string path, AttributeList* list, void* values, nuint size, nuint options);
+
         // Never used to create files, so there is no variadic argument to pass.
         [LibraryImport(Libc.Library, EntryPoint = "openat", SetLastError = true)]
         public static partial int OpenAt(int directory, byte* name, int flags);

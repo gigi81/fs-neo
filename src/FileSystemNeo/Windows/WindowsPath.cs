@@ -3,6 +3,8 @@ namespace FileSystemNeo.Windows;
 /// <summary>Textual operations on paths that were already made absolute and normalized by the OS.</summary>
 internal static class WindowsPath
 {
+    public const string Separators = @"\/";
+
     /// <summary>
     /// Puts a path returned by <c>GetFullPathName</c> in canonical form: roots always end with a separator, and nothing else does.
     /// </summary>
@@ -15,11 +17,23 @@ internal static class WindowsPath
             : fullPath[..rootLength] + fullPath[rootLength..].Trim('\\');
     }
 
-    /// <param name="path">A canonical path: relative ones are not supported.</param>
-    public static (string Root, string[] Names) Split(string path)
+    /// <param name="path">A canonical path, or the target of a link, which can be almost anything.</param>
+    /// <returns>The root is empty when the path starts from the one of the current drive.</returns>
+    /// <exception cref="ArgumentException">Not a path on a drive or a network share.</exception>
+    public static (string? Root, string[] Names) Split(string path)
     {
-        var rootLength = GetRootLength(path);
-        return (path[..rootLength], path[rootLength..].Split('\\', StringSplitOptions.RemoveEmptyEntries));
+        path = path.Replace('/', '\\');
+        if (path is [_, ':', ..] || path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            path = FromNative(path);
+            var rootLength = GetRootLength(path);
+            return (path[..rootLength], GetNames(path[rootLength..]));
+        }
+
+        return (path.StartsWith('\\') ? "" : null, GetNames(path));
+
+        static string[] GetNames(string path) =>
+            path.Split('\\', StringSplitOptions.RemoveEmptyEntries).Where(name => name != ".").ToArray();
     }
 
     public static string? GetParent(string path)

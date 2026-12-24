@@ -136,36 +136,44 @@ public class OverlayTests() : FileSystemTest(FileSystemKind.Native)
     [Arguments(2)]
     [Arguments(3)]
     [Arguments(4)]
+    [Arguments(5), Arguments(6), Arguments(7), Arguments(8)]
     public async Task Behaves_like_the_real_filesystem(int seed)
     {
-        // The copy cannot be inside the directory that must not change.
-        var copy = Temp.Parent!.SubDirectory(Temp.Name + "-copy");
-        var memory = new InMemoryFileSystem().Root.SubDirectory("copy");
+        // Links can lead to the parent of the directory where they are, so there has to be one to spare. All this cannot be
+        // inside the directory that must not change.
+        var outer = Temp.Parent!.SubDirectory(Temp.Name + "-copies");
+        var real = outer.SubDirectory("real/root");
+        var lower = outer.SubDirectory("lower/root");
+        var over = _overlay.DirectoryFromPath(lower.Path);
+        var memory = new InMemoryFileSystem().Root.SubDirectory("memory/root");
         try
         {
-            foreach (var target in new[] { copy, memory })
+            foreach (var target in new[] { real, lower, memory })
             {
-                await target.SubDirectory("dir").SubDirectory("sub").Create();
+                await target.SubDirectory("dir/sub").Create();
                 await Write(target.File("file"), "content");
-                await Write(target.SubDirectory("dir").File("a"), "aaa");
-                await Write(target.SubDirectory("dir").SubDirectory("sub").File("b"), "bb");
+                await Write(target.File("dir/a"), "aaa");
+                await Write(target.File("dir/sub/b"), "bb");
             }
 
+            var original = await Describe(lower.Parent!);
             var random = new Random(seed);
             for (var i = 0; i < 300; i++)
             {
-                var (operation, first, second) = (random.Next(9), random.Next(20), random.Next(20));
-                var expected = await Apply(copy, operation, first, second);
-                (await Apply(Over, operation, first, second)).Should().Be(expected, "of step {0}: {1} {2} {3}", i, operation, first, second);
+                var (operation, first, second) = (random.Next(OperatingSystem.IsWindows() ? 10 : 12), random.Next(20), random.Next(20));
+                var expected = await Apply(real, operation, first, second);
+                (await Apply(over, operation, first, second)).Should().Be(expected, "of step {0}: {1} {2} {3}", i, operation, first, second);
                 (await Apply(memory, operation, first, second)).Should().Be(expected, "of step {0}: {1} {2} {3}", i, operation, first, second);
-                var content = await Describe(copy);
-                (await Describe(Over)).Should().Equal(content);
-                (await Describe(memory)).Should().Equal(content);
+                var content = await Describe(real.Parent!);
+                (await Describe(over.Parent!)).Should().Equal(content);
+                (await Describe(memory.Parent!)).Should().Equal(content);
             }
+
+            (await Describe(lower.Parent!)).Should().Equal(original);
         }
         finally
         {
-            await copy.Delete(recursive: true);
+            await outer.Delete(recursive: true);
         }
     }
 
@@ -219,8 +227,17 @@ public class OverlayTests() : FileSystemTest(FileSystemKind.Native)
                 case 7:
                     await Directory(first).Delete(recursive: second % 4 == 0);
                     break;
-                default:
+                case 8:
                     await Directory(first).MoveTo(Directory(second));
+                    break;
+                case 9:
+                    await File(first).SetTimes(DateTimeOffset.UnixEpoch.AddYears(20 + second));
+                    break;
+                case 10:
+                    await File(first).SetPermissions(second % 2 == 0 ? (UnixPermissions)0x1ED : (UnixPermissions)0x1A4);
+                    break;
+                default:
+                    await File(first).CreateSymbolicLink((second % 3 == 0 ? "" : "../") + names[second % 5]);
                     break;
             }
 
@@ -233,20 +250,26 @@ public class OverlayTests() : FileSystemTest(FileSystemKind.Native)
         }
     }
 
-    private static async Task<List<string>> Describe(IDirectory directory, string prefix = "")
+    private static async Task<List<string>> Describe(IDirectory directory)
     {
         var lines = new List<string>();
-        await foreach (var entry in directory.GetEntries())
+        await foreach (var (entry, info) in directory.GetEntriesWithInfo(new ListOptions { Recursive = true }))
         {
-            if (entry is IDirectory child)
+            var line = directory.GetRelativePath(entry).Replace('\\', '/');
+            if (await entry.GetLinkTarget() is { } target)
             {
-                lines.Add($"{prefix}{entry.Name}/");
-                lines.AddRange(await Describe(child, $"{prefix}{entry.Name}/"));
+                line += "->" + target;
             }
-            else
+
+            // Only the times that were set on purpose can be compared.
+            var time = info.LastModified.Year < 2020 ? $"@{info.LastModified.Year}" : "";
+            var executable = info.Permissions is { } p && p.HasFlag(UnixPermissions.UserExecute) ? "*" : "";
+            lines.Add(info.Type switch
             {
-                lines.Add($"{prefix}{entry.Name}={await Read((IFile)entry)}");
-            }
+                FileSystemEntryType.Directory => $"{line}/{time}",
+                FileSystemEntryType.File => $"{line}{executable}{time}={await Read((IFile)entry)}",
+                _ => line,
+            });
         }
 
         lines.Sort(StringComparer.Ordinal);

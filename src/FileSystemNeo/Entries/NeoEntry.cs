@@ -19,11 +19,65 @@ internal abstract class NeoEntry(BaseFileSystem fileSystem, string path) : IFile
     public ValueTask<FileSystemEntryInfo> GetInfo(CancellationToken cancellationToken = default) =>
         FileSystem.Run(ReadInfo, cancellationToken);
 
+    public Task SetTimes(
+        DateTimeOffset? lastModified = null,
+        DateTimeOffset? lastAccessed = null,
+        DateTimeOffset? created = null,
+        CancellationToken cancellationToken = default) =>
+        Change(() => FileSystem.SetTimes(Path, lastModified, lastAccessed, created), cancellationToken);
+
+    public Task SetPermissions(UnixPermissions permissions, CancellationToken cancellationToken = default)
+    {
+        const UnixPermissions All = (UnixPermissions)0xFFF;
+        return (permissions & ~All) == 0
+            ? Change(() => FileSystem.SetPermissions(Path, permissions), cancellationToken)
+            : throw new ArgumentOutOfRangeException(nameof(permissions), permissions, null);
+    }
+
+    public Task SetAttributes(FileSystemAttributes attributes, CancellationToken cancellationToken = default) =>
+        Change(() => FileSystem.ChangeAttributes(Path, attributes), cancellationToken);
+
+    public Task CreateSymbolicLink(string target, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(target);
+        if (target.Contains('\0'))
+        {
+            throw new ArgumentException("The target contains a null character.", nameof(target));
+        }
+
+        return FileSystem.Run(() => FileSystem.CreateSymbolicLink(Path, target, IsDirectory), cancellationToken);
+    }
+
+    public ValueTask<string?> GetLinkTarget(CancellationToken cancellationToken = default) =>
+        FileSystem.Run(() => FileSystem.ReadLink(Path), cancellationToken);
+
     public override string ToString() => Path;
 
-    protected abstract bool IsExpected(EntryKind kind);
+    protected abstract bool IsDirectory { get; }
 
-    protected abstract FileSystemException Unexpected();
+    protected FileSystemException Unexpected() =>
+        IsDirectory ? BaseFileSystem.NotADirectory(Path) : BaseFileSystem.IsADirectory(Path);
+
+    protected bool IsExpected(EntryKind kind) => IsDirectory == (kind == EntryKind.Directory);
+
+    protected FileSystemEntryInfo ReadInfo()
+    {
+        var info = FileSystem.GetInfo(Path) ?? throw BaseFileSystem.NotFound(Path);
+        return IsDirectory == (info.Type == FileSystemEntryType.Directory) ? info : throw Unexpected();
+    }
+
+    private Task Change(Action change, CancellationToken cancellationToken) => FileSystem.Run(
+        () =>
+        {
+            // Everything would work on the other type too, but that would be a surprise.
+            if (!IsExpected((FileSystem.Stat(Path, followLinks: true) ?? throw BaseFileSystem.NotFound(Path)).Kind))
+            {
+                throw Unexpected();
+            }
+
+            change();
+        },
+        cancellationToken);
 
     private bool CheckExists()
     {
@@ -36,40 +90,5 @@ internal abstract class NeoEntry(BaseFileSystem fileSystem, string path) : IFile
         {
             return false;
         }
-    }
-
-    protected FileSystemEntryInfo ReadInfo()
-    {
-        var stat = FileSystem.Stat(Path, followLinks: false);
-        var isLink = stat?.Kind == EntryKind.Link;
-        if (isLink)
-        {
-            stat = FileSystem.Stat(Path, followLinks: true);
-        }
-
-        if (stat is not { } found)
-        {
-            throw BaseFileSystem.NotFound(Path);
-        }
-
-        if (!IsExpected(found.Kind))
-        {
-            throw Unexpected();
-        }
-
-        return new FileSystemEntryInfo
-        {
-            Type = found.Kind switch
-            {
-                EntryKind.File => FileSystemEntryType.File,
-                EntryKind.Directory => FileSystemEntryType.Directory,
-                _ => FileSystemEntryType.Other,
-            },
-            IsSymbolicLink = isLink,
-            Size = found.Size,
-            LastModified = found.Modified,
-            LastAccessed = found.Accessed,
-            Created = found.Created,
-        };
     }
 }

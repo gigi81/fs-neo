@@ -33,6 +33,19 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         }
     }
 
+    internal override string TempPath
+    {
+        get
+        {
+            const int MaxLength = 261; // Documented as the maximum, for this function only.
+            var buffer = stackalloc char[MaxLength + 1];
+            var length = Kernel32.GetTempPath(MaxLength + 1, buffer);
+            return length > 0 ? ResolvePath(new string(buffer, 0, (int)length)) : throw LastError("TEMP");
+        }
+    }
+
+    internal override string Separators => WindowsPath.Separators;
+
     internal override string ResolvePath(string path)
     {
         var buffer = new char[260];
@@ -135,11 +148,141 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             (long)(((ulong)info.SizeHigh << 32) | info.SizeLow),
             info.Modified.ToTime(),
             info.Accessed.ToTime(),
-            info.Created.ToTime());
+            info.Created.ToTime())
+        {
+            Attributes = (FileSystemAttributes)info.Attributes & StoredAttributes,
+            LinkCount = info.LinkCount,
+            Id = GetId(handle, info),
+        };
     }
 
-    /// <remarks>Returns the final path, after following any other link too.</remarks>
+    private static FileSystemEntryId GetId(WindowsHandle handle, in Kernel32.ByHandleFileInformation info)
+    {
+        // The older function only has 64 bits, which are not enough for ReFS. But not all filesystems support the newer.
+        Kernel32.FileIdInfo id;
+        return Kernel32.GetFileInformationEx(handle, Kernel32.FileIdInfoClass, &id, (uint)sizeof(Kernel32.FileIdInfo)) != 0
+            ? new FileSystemEntryId(id.VolumeSerialNumber, new UInt128(id.High, id.Low))
+            : new FileSystemEntryId(info.VolumeSerialNumber, ((ulong)info.IndexHigh << 32) | info.IndexLow);
+    }
+
+    internal override bool HasPermissions => false;
+
+    internal override FileSystemAttributes StoredAttributes =>
+        FileSystemAttributes.ReadOnly | FileSystemAttributes.Hidden | FileSystemAttributes.System | FileSystemAttributes.Archive;
+
+    internal override void SetPermissions(string path, UnixPermissions permissions) => throw NotSupported(path, "permissions");
+
+    internal override void SetTimes(string path, DateTimeOffset? modified, DateTimeOffset? accessed, DateTimeOffset? created)
+    {
+        var info = new Kernel32.FileBasicInfo
+        {
+            Modified = modified?.ToFileTime() ?? 0,
+            Accessed = accessed?.ToFileTime() ?? 0,
+            Created = created?.ToFileTime() ?? 0,
+        };
+        using var handle = OpenToChangeMetadata(path);
+        SetBasicInfo(handle, &info, path);
+    }
+
+    internal override void SetAttributes(string path, FileSystemAttributes attributes)
+    {
+        using var handle = OpenToChangeMetadata(path);
+        Kernel32.ByHandleFileInformation current;
+        if (Kernel32.GetFileInformation(handle, &current) == 0)
+        {
+            throw LastError(path);
+        }
+
+        // There are more attributes than those that can be changed here, and they must stay as they are.
+        var all = (current.Attributes & ~((uint)StoredAttributes | Kernel32.FILE_ATTRIBUTE_NORMAL)) | (uint)attributes;
+        var info = new Kernel32.FileBasicInfo { Attributes = all == 0 ? Kernel32.FILE_ATTRIBUTE_NORMAL : all };
+        SetBasicInfo(handle, &info, path);
+    }
+
+    private WindowsHandle OpenToChangeMetadata(string path)
+    {
+        var handle = new WindowsHandle(Kernel32.CreateFile(
+            WindowsPath.ToNative(path),
+            Kernel32.FILE_READ_ATTRIBUTES | Kernel32.FILE_WRITE_ATTRIBUTES,
+            Kernel32.SHARE_ALL,
+            null,
+            Kernel32.OPEN_EXISTING,
+            Kernel32.FILE_FLAG_BACKUP_SEMANTICS,
+            0));
+        return handle.IsInvalid ? throw LastError(path) : handle;
+    }
+
+    private void SetBasicInfo(WindowsHandle handle, Kernel32.FileBasicInfo* info, string path)
+    {
+        if (Kernel32.SetFileInformation(handle, Kernel32.FileBasicInfoClass, info, (uint)sizeof(Kernel32.FileBasicInfo)) == 0)
+        {
+            throw LastError(path);
+        }
+    }
+
+    internal override void CreateSymbolicLink(string path, string target, bool isDirectory)
+    {
+        // The other separator would be stored as it is, and the link would not work.
+        target = target.Replace('/', '\\');
+        var flags = isDirectory ? Kernel32.SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+        var nativePath = WindowsPath.ToNative(path);
+        if (Kernel32.CreateSymbolicLink(nativePath, target, flags | Kernel32.SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0)
+        {
+            return;
+        }
+
+        // Old versions do not know about the developer mode.
+        var error = Marshal.GetLastPInvokeError();
+        if (error != Win32Error.InvalidParameter)
+        {
+            throw NativeError(error, path);
+        }
+
+        if (Kernel32.CreateSymbolicLink(nativePath, target, flags) == 0)
+        {
+            throw LastError(path);
+        }
+    }
+
     internal override string? ReadLink(string path)
+    {
+        using var link = new WindowsHandle(Kernel32.CreateFile(
+            WindowsPath.ToNative(path),
+            Kernel32.FILE_READ_ATTRIBUTES,
+            Kernel32.SHARE_ALL,
+            null,
+            Kernel32.OPEN_EXISTING,
+            Kernel32.FILE_FLAG_BACKUP_SEMANTICS | Kernel32.FILE_FLAG_OPEN_REPARSE_POINT,
+            0));
+        if (link.IsInvalid)
+        {
+            return null;
+        }
+
+        Kernel32.AttributeTagInfo tag;
+        if (Kernel32.GetFileInformationEx(
+                link, Kernel32.FileAttributeTagInfo, &tag, (uint)sizeof(Kernel32.AttributeTagInfo)) == 0
+            || GetKind(tag.Attributes, tag.ReparseTag) != EntryKind.Link)
+        {
+            return null;
+        }
+
+        var data = new byte[ReparsePoint.MaxSize];
+        fixed (byte* pointer = data)
+        {
+            uint size;
+            if (Kernel32.DeviceControl(
+                link, Kernel32.FSCTL_GET_REPARSE_POINT, null, 0, pointer, (uint)data.Length, &size, null) == 0)
+            {
+                return null;
+            }
+        }
+
+        // There are other kinds of links. The OS can at least tell where they end up.
+        return ReparsePoint.GetTarget(data) ?? GetFinalPath(path);
+    }
+
+    private static string? GetFinalPath(string path)
     {
         using var handle = new WindowsHandle(Kernel32.CreateFile(
             WindowsPath.ToNative(path),
@@ -185,24 +328,28 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             : (attributes & Kernel32.FILE_ATTRIBUTE_DIRECTORY) != 0 ? EntryKind.Directory : EntryKind.File;
     }
 
-    internal override NativeFile OpenFile(string path, OpenMode mode)
+    internal override NativeFile OpenFile(string path, FileOpenOptions options)
     {
-        var (access, disposition) = mode switch
+        var isAppending = options.Mode == FileOpenMode.Append;
+        var access = options.Access switch
         {
-            OpenMode.Read => (Kernel32.GENERIC_READ, Kernel32.OPEN_EXISTING),
-            OpenMode.Write => (Kernel32.GENERIC_WRITE, Kernel32.OPEN_ALWAYS),
-            OpenMode.Truncate => (Kernel32.GENERIC_WRITE, Kernel32.CREATE_ALWAYS),
-            OpenMode.CreateNew => (Kernel32.GENERIC_WRITE, Kernel32.CREATE_NEW),
-
             // Without the permission to write anywhere else, the OS makes every write atomically go to the end.
-            OpenMode.Append => (
-                Kernel32.FILE_APPEND_DATA | Kernel32.FILE_READ_ATTRIBUTES | Kernel32.SYNCHRONIZE, Kernel32.OPEN_ALWAYS),
-            OpenMode.ReadWrite => (Kernel32.GENERIC_READ | Kernel32.GENERIC_WRITE, Kernel32.OPEN_ALWAYS),
-            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+            _ when isAppending => Kernel32.FILE_APPEND_DATA | Kernel32.FILE_READ_ATTRIBUTES | Kernel32.SYNCHRONIZE,
+            FileOpenAccess.Read => Kernel32.GENERIC_READ,
+            FileOpenAccess.Write => Kernel32.GENERIC_WRITE,
+            _ => Kernel32.GENERIC_READ | Kernel32.GENERIC_WRITE,
+        };
+        var disposition = options.Mode switch
+        {
+            FileOpenMode.Open => Kernel32.OPEN_EXISTING,
+            FileOpenMode.CreateNew => Kernel32.CREATE_NEW,
+            FileOpenMode.Create => Kernel32.CREATE_ALWAYS,
+            FileOpenMode.Truncate => Kernel32.TRUNCATE_EXISTING,
+            _ => Kernel32.OPEN_ALWAYS,
         };
 
-        // The same sharing as .NET: anybody else can only read, or nothing at all.
-        var share = mode is OpenMode.Read or OpenMode.Append ? Kernel32.FILE_SHARE_READ : 0;
+        // The values of FileSharing are the ones of the OS.
+        var share = (uint)options.Sharing;
         var handle = new WindowsHandle(Kernel32.CreateFile(
             WindowsPath.ToNative(path), access, share, null, disposition, Kernel32.FILE_FLAG_OVERLAPPED, 0));
         if (handle.IsInvalid)
@@ -212,12 +359,40 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
 
         try
         {
-            return new WindowsFile(this, handle, path, mode == OpenMode.Append);
+            if (options.PreallocationSize > 0)
+            {
+                Preallocate(handle, path, options);
+            }
+
+            return new WindowsFile(this, handle, path, isAppending);
         }
         catch
         {
             handle.Dispose();
             throw;
+        }
+    }
+
+    private void Preallocate(WindowsHandle handle, string path, FileOpenOptions options)
+    {
+        var size = options.PreallocationSize;
+        if (Kernel32.SetFileInformation(handle, Kernel32.FileAllocationInfo, &size, sizeof(long)) != 0)
+        {
+            return;
+        }
+
+        // This is only an optimization, so the only errors that matter are those that announce a lack of space.
+        var error = Marshal.GetLastPInvokeError();
+        if (error == Win32Error.InvalidParameter || MapError(error) == FileSystemError.NoSpace)
+        {
+            handle.Dispose();
+            if (options.Mode == FileOpenMode.CreateNew)
+            {
+                _ = Kernel32.DeleteFile(WindowsPath.ToNative(path));
+            }
+
+            throw new FileSystemException(
+                FileSystemError.NoSpace, $"There is no space for {size} bytes: '{path}'.", path, error);
         }
     }
 
@@ -289,7 +464,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         }
     }
 
-    private protected override int MakeDirectory(string path) =>
+    private protected override int MakeDirectory(string path, UnixPermissions? permissions) =>
         Kernel32.CreateDirectory(WindowsPath.ToNative(path), null) != 0 ? 0 : Marshal.GetLastPInvokeError();
 
     private protected override FileSystemError MapError(int nativeError) => nativeError switch
@@ -297,7 +472,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         Win32Error.FileNotFound or Win32Error.PathNotFound or Win32Error.BadNetworkPath or Win32Error.BadNetworkName
             or Win32Error.NotReady => FileSystemError.NotFound,
         Win32Error.FileExists or Win32Error.AlreadyExists => FileSystemError.AlreadyExists,
-        Win32Error.AccessDenied => FileSystemError.AccessDenied,
+        Win32Error.AccessDenied or Win32Error.PrivilegeNotHeld => FileSystemError.AccessDenied,
         Win32Error.Directory => FileSystemError.NotADirectory,
         Win32Error.DirectoryNotEmpty => FileSystemError.DirectoryNotEmpty,
         Win32Error.SharingViolation or Win32Error.LockViolation => FileSystemError.InUse,

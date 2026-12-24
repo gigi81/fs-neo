@@ -54,6 +54,10 @@ internal sealed class VirtualFile(string? lowerPath) : VirtualNode(lowerPath)
                 Content = Content?.Copy(),
                 Created = DateTimeOffset.UtcNow,
                 Modified = Modified,
+                Accessed = Accessed,
+                Permissions = Permissions,
+                Attributes = Attributes,
+                Id = CreateId(),
             };
         }
     }

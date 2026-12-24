@@ -4,14 +4,33 @@ using FileSystemNeo.Native;
 
 namespace FileSystemNeo.Entries;
 
-internal sealed class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(fileSystem, path), IDirectory
+internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(fileSystem, path), IDirectory
 {
     /// <summary>How many entries to read for each trip to the thread pool.</summary>
     private const int BatchSize = 128;
 
-    public IFile File(string name) => new NeoFile(FileSystem, GetChildPath(name));
+    private static readonly ListOptions Everything = new();
 
-    public IDirectory SubDirectory(string name) => new NeoDirectory(FileSystem, GetChildPath(name));
+    protected override bool IsDirectory => true;
+
+    public IFile File(string path) => new NeoFile(FileSystem, GetPathInside(path));
+
+    public IDirectory SubDirectory(string path) => new NeoDirectory(FileSystem, GetPathInside(path));
+
+    public string GetRelativePath(IFileSystemEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var (root, names) = FileSystem.Split(Path);
+        var (otherRoot, otherNames) = FileSystem.Split(entry.Path);
+        if (!string.Equals(root, otherRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return entry.Path;
+        }
+
+        var common = names.Zip(otherNames).TakeWhile(pair => FileSystem.NameComparer.Equals(pair.First, pair.Second)).Count();
+        var steps = Enumerable.Repeat("..", names.Length - common).Concat(otherNames.Skip(common)).ToList();
+        return steps.Count == 0 ? "." : string.Join(FileSystem.Separators[0], steps);
+    }
 
     public Task Create(CancellationToken cancellationToken = default) =>
         FileSystem.Run(() => FileSystem.CreateDirectory(Path), cancellationToken);
@@ -37,35 +56,84 @@ internal sealed class NeoDirectory(BaseFileSystem fileSystem, string path) : Neo
     public ValueTask<long> Size(CancellationToken cancellationToken = default) =>
         FileSystem.Run(() => MeasureSize(cancellationToken), cancellationToken);
 
-    public async IAsyncEnumerable<IFile> GetFiles([EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        await foreach (var entry in GetEntries(cancellationToken).ConfigureAwait(false))
-        {
-            if (entry is IFile file)
+    public IAsyncEnumerable<IFile> GetFiles(CancellationToken cancellationToken = default) =>
+        GetFiles(Everything, cancellationToken);
+
+    public IAsyncEnumerable<IDirectory> GetDirectories(CancellationToken cancellationToken = default) =>
+        GetDirectories(Everything, cancellationToken);
+
+    public IAsyncEnumerable<IFileSystemEntry> GetEntries(CancellationToken cancellationToken = default) =>
+        GetEntries(Everything, cancellationToken);
+
+    public IAsyncEnumerable<IFile> GetFiles(ListOptions options, CancellationToken cancellationToken = default) =>
+        List<IFile>(
+            options,
+            (entry, batch) =>
             {
-                yield return file;
-            }
-        }
+                if (!entry.IsDirectory)
+                {
+                    batch.Add(new NeoFile(FileSystem, entry.Path));
+                }
+            },
+            cancellationToken);
+
+    public IAsyncEnumerable<IDirectory> GetDirectories(ListOptions options, CancellationToken cancellationToken = default) =>
+        List<IDirectory>(
+            options,
+            (entry, batch) =>
+            {
+                if (entry.IsDirectory)
+                {
+                    batch.Add(new NeoDirectory(FileSystem, entry.Path));
+                }
+            },
+            cancellationToken);
+
+    public IAsyncEnumerable<IFileSystemEntry> GetEntries(ListOptions options, CancellationToken cancellationToken = default) =>
+        List<IFileSystemEntry>(options, (entry, batch) => batch.Add(ToReference(entry)), cancellationToken);
+
+    public IAsyncEnumerable<FileSystemEntryWithInfo> GetEntriesWithInfo(
+        ListOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        options ??= Everything;
+        return List<FileSystemEntryWithInfo>(
+            options,
+            (entry, batch) =>
+            {
+                try
+                {
+                    if (FileSystem.GetInfo(entry.Path, orLink: true) is { } info)
+                    {
+                        batch.Add(new FileSystemEntryWithInfo(ToReference(entry), info));
+                    }
+                }
+                catch (FileSystemException e) when (options.IgnoreInaccessible && e.Error == FileSystemError.AccessDenied)
+                {
+                }
+            },
+            cancellationToken);
     }
 
-    public async IAsyncEnumerable<IDirectory> GetDirectories([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    private IFileSystemEntry ToReference(WalkedEntry entry) =>
+        entry.IsDirectory ? new NeoDirectory(FileSystem, entry.Path) : new NeoFile(FileSystem, entry.Path);
+
+    private IAsyncEnumerable<T> List<T>(
+        ListOptions options, Action<WalkedEntry, List<T>> add, CancellationToken cancellationToken)
     {
-        await foreach (var entry in GetEntries(cancellationToken).ConfigureAwait(false))
-        {
-            if (entry is IDirectory directory)
-            {
-                yield return directory;
-            }
-        }
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(options.Pattern);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxDepth);
+        return ListCore(options, add, cancellationToken);
     }
 
-    public async IAsyncEnumerable<IFileSystemEntry> GetEntries([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    private async IAsyncEnumerable<T> ListCore<T>(
+        ListOptions options, Action<WalkedEntry, List<T>> add, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var reader = await FileSystem.Run(() => FileSystem.OpenDirectory(Path), cancellationToken).ConfigureAwait(false);
-        List<IFileSystemEntry> batch;
+        using var walker = new DirectoryWalker(FileSystem, Path, options);
+        List<T> batch;
         do
         {
-            batch = await FileSystem.Run(() => ReadBatch(reader), cancellationToken).ConfigureAwait(false);
+            batch = await FileSystem.Run(ReadBatch, cancellationToken).ConfigureAwait(false);
             foreach (var entry in batch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -73,17 +141,34 @@ internal sealed class NeoDirectory(BaseFileSystem fileSystem, string path) : Neo
             }
         }
         while (batch.Count == BatchSize);
+
+        List<T> ReadBatch()
+        {
+            var entries = new List<T>();
+            while (entries.Count < BatchSize && walker.TryRead(out var entry, cancellationToken))
+            {
+                add(entry, entries);
+            }
+
+            return entries;
+        }
     }
 
-    protected override bool IsExpected(EntryKind kind) => kind == EntryKind.Directory;
-
-    protected override FileSystemException Unexpected() => BaseFileSystem.NotADirectory(Path);
-
-    private string GetChildPath(string name)
+    private string GetPathInside(string path)
     {
-        ArgumentException.ThrowIfNullOrEmpty(name);
-        FileSystem.ValidateName(name);
-        return FileSystem.Combine(Path, name);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (FileSystem.Separators.Contains(path[0]))
+        {
+            throw new ArgumentException($"The path is absolute: '{path}'.", nameof(path));
+        }
+
+        return path.Split(FileSystem.Separators.ToCharArray(), StringSplitOptions.RemoveEmptyEntries).Aggregate(
+            Path,
+            (parent, name) =>
+            {
+                FileSystem.ValidateName(name);
+                return FileSystem.Combine(parent, name);
+            });
     }
 
     private void ThrowIfRoot()
@@ -91,33 +176,6 @@ internal sealed class NeoDirectory(BaseFileSystem fileSystem, string path) : Neo
         if (FileSystem.GetParentPath(Path) is null)
         {
             throw new InvalidOperationException($"The directory is a root: '{Path}'.");
-        }
-    }
-
-    private List<IFileSystemEntry> ReadBatch(DirectoryReader reader)
-    {
-        var batch = new List<IFileSystemEntry>();
-        while (batch.Count < BatchSize && reader.TryRead(out var entry))
-        {
-            // Names coming from the OS are not validated: they may be unusual, but they are what is there.
-            var path = FileSystem.Combine(Path, entry.Name);
-            var isDirectory = entry.Kind == EntryKind.Directory || (entry.Kind == EntryKind.Link && IsLinkToDirectory(path));
-            batch.Add(isDirectory ? new NeoDirectory(FileSystem, path) : new NeoFile(FileSystem, path));
-        }
-
-        return batch;
-    }
-
-    private bool IsLinkToDirectory(string path)
-    {
-        try
-        {
-            return FileSystem.IsDirectory(path);
-        }
-        catch (FileSystemException)
-        {
-            // An inaccessible target must not prevent the other entries from being listed.
-            return false;
         }
     }
 
@@ -144,34 +202,12 @@ internal sealed class NeoDirectory(BaseFileSystem fileSystem, string path) : Neo
     private long MeasureSize(CancellationToken cancellationToken)
     {
         long total = 0;
-        var pending = new Stack<string>([Path]);
-        while (pending.TryPop(out var directory))
+        using var walker = new DirectoryWalker(FileSystem, Path, Everything with { Recursive = true, FollowLinks = false });
+        while (walker.TryRead(out var entry, cancellationToken))
         {
-            DirectoryReader reader;
-            try
+            if (entry.Kind == EntryKind.File)
             {
-                reader = FileSystem.OpenDirectory(directory);
-            }
-            catch (FileSystemException e) when (e.Error == FileSystemError.NotFound && directory != Path)
-            {
-                continue; // Deleted in the meantime.
-            }
-
-            using (reader)
-            {
-                while (reader.TryRead(out var entry))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var path = FileSystem.Combine(directory, entry.Name);
-                    if (entry.Kind == EntryKind.Directory)
-                    {
-                        pending.Push(path);
-                    }
-                    else if (entry.Kind == EntryKind.File)
-                    {
-                        total += entry.Size ?? FileSystem.Stat(path, followLinks: false)?.Size ?? 0;
-                    }
-                }
+                total += entry.Size ?? FileSystem.Stat(entry.Path, followLinks: false)?.Size ?? 0;
             }
         }
 

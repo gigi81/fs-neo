@@ -1,20 +1,75 @@
 using FileSystemNeo.Abstractions;
 using FileSystemNeo.Native;
 
+// Only works on the stream it is given.
+using BufferedStream = System.IO.BufferedStream;
+
 namespace FileSystemNeo.Entries;
 
-internal sealed class NeoFile(BaseFileSystem fileSystem, string path) : NeoEntry(fileSystem, path), IFile
+internal class NeoFile(BaseFileSystem fileSystem, string path) : NeoEntry(fileSystem, path), IFile
 {
-    public Task<Stream> OpenRead(CancellationToken cancellationToken = default) => Open(OpenMode.Read, cancellationToken);
+    // These use the same sharing as the methods of .NET with the same names.
+    private static readonly FileOpenOptions ForReading = new();
+    private static readonly FileOpenOptions ForWriting =
+        new() { Mode = FileOpenMode.OpenOrCreate, Access = FileOpenAccess.Write, Sharing = FileSharing.None };
+    private static readonly FileOpenOptions ForReadingAndWriting = ForWriting with { Access = FileOpenAccess.ReadWrite };
+    private static readonly FileOpenOptions ForAppending =
+        new() { Mode = FileOpenMode.Append, Access = FileOpenAccess.Write };
 
-    public Task<Stream> OpenWrite(CancellationToken cancellationToken = default) => Open(OpenMode.Write, cancellationToken);
+    public string Extension => Name.LastIndexOf('.') is var dot && dot >= 0 && dot < Name.Length - 1 ? Name[dot..] : "";
 
-    public Task<Stream> OpenAppend(CancellationToken cancellationToken = default) => Open(OpenMode.Append, cancellationToken);
+    public string NameWithoutExtension => Name.LastIndexOf('.') is var dot and >= 0 ? Name[..dot] : Name;
 
-    public Task<Stream> OpenReadWrite(CancellationToken cancellationToken = default) => Open(OpenMode.ReadWrite, cancellationToken);
+    protected override bool IsDirectory => false;
+
+    public Task<Stream> OpenRead(CancellationToken cancellationToken = default) => Open(ForReading, cancellationToken);
+
+    public Task<Stream> OpenWrite(CancellationToken cancellationToken = default) => Open(ForWriting, cancellationToken);
+
+    public Task<Stream> OpenAppend(CancellationToken cancellationToken = default) => Open(ForAppending, cancellationToken);
+
+    public Task<Stream> OpenReadWrite(CancellationToken cancellationToken = default) =>
+        Open(ForReadingAndWriting, cancellationToken);
+
+    public Task<Stream> Open(FileOpenOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        return FileSystem.Run<Stream>(
+            () =>
+            {
+                var stream = new NeoFileStream(FileSystem.OpenFile(Path, options), options);
+                return options.BufferSize > 1 ? new BufferedStream(stream, options.BufferSize) : stream;
+            },
+            cancellationToken).AsTask();
+    }
+
+    public Task<IRandomAccessFile> OpenRandomAccess(FileOpenOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        options ??= ForReading;
+        options.Validate();
+        if (options.Mode == FileOpenMode.Append)
+        {
+            throw new ArgumentException("A file opened for appending can only be written at its end.", nameof(options));
+        }
+
+        return FileSystem.Run<IRandomAccessFile>(
+            () =>
+            {
+                var file = FileSystem.OpenFile(Path, options);
+                if (!file.CanSeek)
+                {
+                    file.Dispose();
+                    throw new FileSystemException(FileSystemError.NotSupported, $"The file has no offsets: '{Path}'.", Path);
+                }
+
+                return new NeoRandomAccessFile(FileSystem, file, options.Access);
+            },
+            cancellationToken).AsTask();
+    }
 
     public Task Create(bool overwrite = true, CancellationToken cancellationToken = default) =>
-        FileSystem.Run(() => FileSystem.OpenFile(Path, overwrite ? OpenMode.Truncate : OpenMode.CreateNew).Dispose(), cancellationToken);
+        FileSystem.Run(() => FileSystem.OpenFile(Path, ForCreating(overwrite)).Dispose(), cancellationToken);
 
     public Task Delete(CancellationToken cancellationToken = default) =>
         FileSystem.Run(() => FileSystem.DeleteFile(Path), cancellationToken);
@@ -38,14 +93,10 @@ internal sealed class NeoFile(BaseFileSystem fileSystem, string path) : NeoEntry
     public ValueTask<long> Size(CancellationToken cancellationToken = default) =>
         FileSystem.Run(() => ReadInfo().Size, cancellationToken);
 
-    protected override bool IsExpected(EntryKind kind) => kind != EntryKind.Directory;
-
-    protected override FileSystemException Unexpected() => BaseFileSystem.IsADirectory(Path);
-
     private bool IsNative(IFile destination) => destination is NeoFile file && FileSystem.HasSameFilesAs(file.FileSystem);
 
-    private Task<Stream> Open(OpenMode mode, CancellationToken cancellationToken) =>
-        FileSystem.Run<Stream>(() => new NeoFileStream(FileSystem.OpenFile(Path, mode), mode), cancellationToken).AsTask();
+    private static FileOpenOptions ForCreating(bool overwrite) =>
+        ForWriting with { Mode = overwrite ? FileOpenMode.Create : FileOpenMode.CreateNew };
 
     private void Move(string destination, bool overwrite, CancellationToken cancellationToken)
     {
@@ -72,12 +123,23 @@ internal sealed class NeoFile(BaseFileSystem fileSystem, string path) : NeoEntry
         var source = await OpenRead(cancellationToken).ConfigureAwait(false);
         await using (source.ConfigureAwait(false))
         {
-            await destination.Create(overwrite, cancellationToken).ConfigureAwait(false);
-            var target = await destination.OpenWrite(cancellationToken).ConfigureAwait(false);
+            var target = await destination.Open(ForCreating(overwrite), cancellationToken).ConfigureAwait(false);
             await using (target.ConfigureAwait(false))
             {
                 await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        // The same as when copying inside a filesystem.
+        var info = await GetInfo(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await destination.SetTimes(info.LastModified, info.LastAccessed, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (FileSystemException)
+        {
+            // Not all filesystems support it, and the copy is good anyway.
         }
     }
 

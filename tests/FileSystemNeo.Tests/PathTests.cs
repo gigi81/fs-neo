@@ -99,13 +99,88 @@ public class PathTests
     [Arguments("")]
     [Arguments(".")]
     [Arguments("..")]
-    [Arguments("a/b")]
+    [Arguments("/a")]
+    [Arguments("a/../../b")]
+    [Arguments("a/./b")]
     [Arguments("a\0b")]
     public void Names_cannot_escape_the_directory(string name)
     {
         var root = NativeFileSystem.Current.Root;
         root.Invoking(r => r.File(name)).Should().Throw<ArgumentException>();
         root.Invoking(r => r.SubDirectory(name)).Should().Throw<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments("a/b", "/root/a/b")]
+    [Arguments("a//b/", "/root/a/b")]
+    public void Nested_paths_are_accepted(string path, string expected)
+    {
+        var root = new InMemoryFileSystem().DirectoryFromPath("/root");
+        root.File(path).Path.Should().Be(expected);
+        root.SubDirectory(path).Path.Should().Be(expected);
+    }
+
+    [Test]
+    [Arguments("/a/b", "/a/b", ".")]
+    [Arguments("/a/b", "/a/b/c/d", "c/d")]
+    [Arguments("/a/b", "/a/c/d", "../c/d")]
+    [Arguments("/a/b", "/", "../..")]
+    [Arguments("/", "/a", "a")]
+    [Arguments("/a/b", "/a/B/c", "../B/c")]
+    public void Relative_paths_lead_to_the_entry(string from, string to, string expected)
+    {
+        var fileSystem = new InMemoryFileSystem();
+        fileSystem.DirectoryFromPath(from).GetRelativePath(fileSystem.DirectoryFromPath(to)).Should().Be(expected);
+    }
+
+    [Test]
+    [Arguments("a.tar.gz", "a.tar", ".gz")]
+    [Arguments("a", "a", "")]
+    [Arguments(".git", "", ".git")]
+    [Arguments("a.", "a", "")]
+    public void Extensions_are_the_same_as_in_dotnet(string name, string withoutExtension, string extension)
+    {
+        var file = new InMemoryFileSystem().Root.File(name);
+        file.NameWithoutExtension.Should().Be(withoutExtension);
+        file.Extension.Should().Be(extension);
+    }
+
+    [Test]
+    [Arguments(@"C:\a\b", @"C:\", "a|b")]
+    [Arguments(@"\\server\share\a", @"\\server\share\", "a")]
+    [Arguments(@"..\a", null, "..|a")]
+    [Arguments(@".\a/b", null, "a|b")]
+    [Arguments(@"\a", "", "a")]
+    [Arguments(@"\\?\C:\a", @"C:\", "a")]
+    public void Windows_link_targets_are_understood(string target, string? root, string names)
+    {
+        var (actualRoot, actualNames) = WindowsPath.Split(target);
+        actualRoot.Should().Be(root);
+        string.Join('|', actualNames).Should().Be(names);
+    }
+
+    [Test]
+    [Arguments(0xA000000C, @"C:\target", @"\??\C:\target", @"C:\target")]
+    [Arguments(0xA000000C, @"..\target", @"..\target", @"..\target")]
+    [Arguments(0xA0000003, "", @"\??\C:\target", @"C:\target")]
+    [Arguments(0xA0000003, "", @"\??\UNC\server\share\a", @"\\server\share\a")]
+    [Arguments(0xA0000003, "", @"\??\Volume{1}\", null)]
+    [Arguments(0xA000001D, "", "", null)]
+    public void Windows_reparse_points_are_parsed(uint tag, string displayName, string nativeName, string? expected)
+    {
+        var names = Encoding.Unicode.GetBytes(nativeName + displayName);
+        byte[] data =
+        [
+            .. BitConverter.GetBytes(tag),
+            0, 0, 0, 0,
+            .. BitConverter.GetBytes((ushort)0),
+            .. BitConverter.GetBytes((ushort)(nativeName.Length * 2)),
+            .. BitConverter.GetBytes((ushort)(nativeName.Length * 2)),
+            .. BitConverter.GetBytes((ushort)(displayName.Length * 2)),
+            .. tag == 0xA000000C ? new byte[4] : [],
+            .. names,
+        ];
+        ReparsePoint.GetTarget(data).Should().Be(expected);
     }
 
     [Test]
@@ -123,5 +198,12 @@ public class PathTests
         Unsafe.SizeOf<Kernel32.FindData>().Should().Be(592);
         Unsafe.SizeOf<Kernel32.ByHandleFileInformation>().Should().Be(52);
         Unsafe.SizeOf<Kernel32.AttributeTagInfo>().Should().Be(8);
+        Unsafe.SizeOf<Kernel32.FileBasicInfo>().Should().Be(40);
+        Unsafe.SizeOf<Kernel32.FileIdInfo>().Should().Be(24);
+        if (OperatingSystem.IsMacOS())
+        {
+            Unsafe.SizeOf<MacFileSystem.PreallocationRequest>().Should().Be(32);
+            Unsafe.SizeOf<MacFileSystem.AttributeList>().Should().Be(24);
+        }
     }
 }

@@ -1,3 +1,4 @@
+using FileSystemNeo.Abstractions;
 using FileSystemNeo.Native;
 
 namespace FileSystemNeo.Virtual;
@@ -6,6 +7,8 @@ namespace FileSystemNeo.Virtual;
 /// <param name="lowerPath">Where to find in the lower filesystem whatever is not in memory, or <see langword="null"/>.</param>
 internal abstract class VirtualNode(string? lowerPath)
 {
+    private static ulong _lastIndex;
+
     public abstract EntryKind Kind { get; }
 
     public string? LowerPath { get; } = lowerPath;
@@ -21,4 +24,19 @@ internal abstract class VirtualNode(string? lowerPath)
 
     /// <summary>The time of the last change, or <see langword="null"/> to use the one of the lower filesystem.</summary>
     public DateTimeOffset? Modified { get; set; }
+
+    /// <summary>The time of the last access, or <see langword="null"/> to use the one of the lower filesystem.</summary>
+    public DateTimeOffset? Accessed { get; set; }
+
+    /// <summary>The permissions, or <see langword="null"/> to use the ones of the lower filesystem.</summary>
+    public UnixPermissions? Permissions { get; set; }
+
+    /// <summary>The attributes, or <see langword="null"/> to use the ones of the lower filesystem.</summary>
+    public FileSystemAttributes? Attributes { get; set; }
+
+    /// <summary>The identity, or <see langword="null"/> to use the one of the lower filesystem.</summary>
+    public FileSystemEntryId? Id { get; init; } = lowerPath is null ? CreateId() : null;
+
+    // No real volume has this number.
+    protected static FileSystemEntryId CreateId() => new(ulong.MaxValue, Interlocked.Increment(ref _lastIndex));
 }

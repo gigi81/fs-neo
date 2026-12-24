@@ -15,6 +15,9 @@ internal sealed record UnixConstants
     public required int NoFollow { get; init; } // O_NOFOLLOW
     public required int RemoveDirectory { get; init; } // AT_REMOVEDIR
 
+    public required int CurrentDirectory { get; init; } // AT_FDCWD
+    public required long KeepTime { get; init; } // UTIME_OMIT
+
     public required int ENAMETOOLONG { get; init; }
     public required int ENOTEMPTY { get; init; }
     public required int ELOOP { get; init; }

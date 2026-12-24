@@ -7,10 +7,36 @@ namespace FileSystemNeo.Abstractions;
 /// Files are locked while they are open: they can be opened several times for reading and appending, but only once in any
 /// other way. On Unix the locks are advisory: they are seen by .NET programs, but not by most others.
 /// </para>
-/// <para>Streams are unbuffered, so every read or write reaches the OS, and support one operation at a time.</para>
+/// <para>
+/// Unless a buffer is asked for, streams are unbuffered, so every read or write reaches the OS. They support one operation
+/// at a time.
+/// </para>
 /// </remarks>
 public interface IFile : IFileSystemEntry
 {
+    /// <summary>
+    /// The part of the name from the last dot, included, or an empty string if there is none or nothing follows it.
+    /// </summary>
+    string Extension { get; }
+
+    /// <summary>The part of the name before the last dot, or the whole name if there is none.</summary>
+    string NameWithoutExtension { get; }
+
+    /// <summary>Opens the file in any of the supported ways. The other methods are shortcuts for the most common ones.</summary>
+    /// <exception cref="ArgumentException">The options do not make sense together.</exception>
+    Task<Stream> Open(FileOpenOptions options, CancellationToken cancellationToken = default);
+
+    /// <summary>Opens the file in order to read or write at any offset, even many times in parallel.</summary>
+    /// <param name="options">
+    /// How to open it, or <see langword="null"/> to read an existing file. Appending is not possible, and there is no buffer.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <exception cref="ArgumentException">The options do not make sense together.</exception>
+    /// <exception cref="FileSystemException">
+    /// The usual reasons, or <see cref="FileSystemError.NotSupported"/> for the special files that have no offsets.
+    /// </exception>
+    Task<IRandomAccessFile> OpenRandomAccess(FileOpenOptions? options = null, CancellationToken cancellationToken = default);
+
     /// <summary>Opens an existing file for reading.</summary>
     Task<Stream> OpenRead(CancellationToken cancellationToken = default);
 
@@ -37,7 +63,10 @@ public interface IFile : IFileSystemEntry
     /// <summary>Deletes the file. Does nothing if it does not exist, but fails if its directory does not. Deleting a symbolic link leaves its target alone.</summary>
     Task Delete(CancellationToken cancellationToken = default);
 
-    /// <summary>Copies the content of this file to <paramref name="destination"/>.</summary>
+    /// <summary>
+    /// Copies the content of this file to <paramref name="destination"/>, along with the time of its last change. Within the
+    /// same filesystem, its permissions or attributes are copied too.
+    /// </summary>
     /// <param name="destination">The file to create. It can belong to a different <see cref="IFileSystem"/>.</param>
     /// <param name="overwrite">Whether to replace an existing file rather than fail.</param>
     /// <param name="cancellationToken">

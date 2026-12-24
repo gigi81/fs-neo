@@ -66,4 +66,33 @@ public class OverlayLinkTests() : FileSystemTest(FileSystemKind.Native)
 
         await ShouldFail(() => device.OpenWrite(), FileSystemError.NotSupported);
     }
+
+    [Test]
+    public async Task Metadata_changes_stay_in_the_overlay()
+    {
+        var before = await Shell("ls -lR . | cut -c1-10,20-");
+        var time = new DateTimeOffset(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await Over.File("to-file").SetTimes(time);
+        await Over.File("to-file").SetPermissions(UnixPermissions.UserRead);
+        await Over.File("new").CreateSymbolicLink("dir/file");
+        var info = await Over.File("new").GetInfo();
+        var real = await Temp.File("dir/file").GetInfo();
+        info.Should().Be(real with
+        {
+            IsSymbolicLink = true,
+            LastModified = time,
+            Permissions = UnixPermissions.UserRead,
+            Attributes = FileSystemAttributes.ReadOnly,
+        });
+        (await Over.File("to-file").GetLinkTarget()).Should().Be("dir/file");
+        (await Shell("ls -lR . | cut -c1-10,20-")).Should().Be(before);
+    }
+
+    [Test]
+    public async Task Real_links_can_be_listed_recursively()
+    {
+        var real = await Temp.GetEntries(new ListOptions { Recursive = true }).Select(e => e.Path).ToListAsync();
+        (await Over.GetEntries(new ListOptions { Recursive = true }).Select(e => e.Path).ToListAsync())
+            .Should().BeEquivalentTo(real);
+    }
 }

@@ -11,6 +11,11 @@ namespace FileSystemNeo;
 /// </remarks>
 public abstract class VirtualFileSystem : BaseFileSystem
 {
+    private const UnixPermissions DefaultFilePermissions = (UnixPermissions)0x1A4; // 0644
+    private const UnixPermissions DefaultDirectoryPermissions = (UnixPermissions)0x1ED; // 0755
+
+    private static readonly FileOpenOptions ForReading = new();
+
     private readonly BaseFileSystem? _lower;
     private readonly Dictionary<string, VirtualDirectory> _roots = [];
 
@@ -35,9 +40,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
     {
         lock (_sync)
         {
-            return Locate(path, followLast: false).Node is VirtualSpecialNode { Kind: EntryKind.Link } link
-                ? _lower!.ReadLink(link.LowerPath!)
-                : null;
+            return Locate(path, followLast: false).Node is { Kind: EntryKind.Link } link ? GetTarget(link) : null;
         }
     }
 
@@ -59,44 +62,89 @@ public abstract class VirtualFileSystem : BaseFileSystem
                 }
             }
 
-            var lower = node.LowerPath is not null && size is null ? _lower!.Stat(node.LowerPath, followLinks: false) : null;
-            if (lower is null && size is null && node is not VirtualDirectory)
+            var lower = node.LowerPath is not null ? _lower!.Stat(node.LowerPath, followLinks: false) : null;
+            if (lower is null && size is null && node is not (VirtualDirectory or VirtualLink))
             {
                 return null; // It disappeared from the lower filesystem.
             }
 
             var modified = node.Modified ?? lower?.Modified ?? DateTimeOffset.UnixEpoch;
             return new EntryStat(
-                node.Kind, size ?? lower?.Size ?? 0, modified, lower?.Accessed ?? modified, node.Created ?? lower?.Created);
+                node.Kind,
+                size ?? lower?.Size ?? (node as VirtualLink)?.Target.Length ?? 0,
+                modified,
+                node.Accessed ?? lower?.Accessed ?? modified,
+                node.Created ?? lower?.Created)
+            {
+                Attributes = node.Attributes ?? lower?.Attributes ?? 0,
+                Permissions = node.Permissions ?? lower?.Permissions,
+                UserId = lower?.UserId,
+                GroupId = lower?.GroupId,
+                LinkCount = 1, // Changes made through one of the names are not visible through the others.
+                Id = node.Id ?? lower?.Id,
+            };
         }
     }
 
-    internal override NativeFile OpenFile(string path, OpenMode mode)
+    internal override void SetTimes(string path, DateTimeOffset? modified, DateTimeOffset? accessed, DateTimeOffset? created) =>
+        Change(
+            path,
+            node =>
+            {
+                node.Modified = modified?.ToUniversalTime() ?? node.Modified;
+                node.Accessed = accessed?.ToUniversalTime() ?? node.Accessed;
+                node.Created = created?.ToUniversalTime() ?? node.Created;
+            });
+
+    internal override void SetPermissions(string path, UnixPermissions permissions)
+    {
+        if (!HasPermissions)
+        {
+            throw NotSupported(path, "permissions");
+        }
+
+        Change(path, node => node.Permissions = permissions);
+    }
+
+    internal override void SetAttributes(string path, FileSystemAttributes attributes) =>
+        Change(path, node => node.Attributes = attributes);
+
+    internal override void CreateSymbolicLink(string path, string target, bool isDirectory) =>
+        Add(path, () => WithCurrentTime(new VirtualLink(target)));
+
+    internal override void CreateNewDirectory(string path, UnixPermissions? permissions) =>
+        Add(path, () => CreateDirectory(permissions));
+
+    internal override void PrepareTempDirectory() => CreateDirectory(TempPath);
+
+    internal override NativeFile OpenFile(string path, FileOpenOptions options)
     {
         lock (_sync)
         {
-            var location = LocateReachable(path, followLast: mode != OpenMode.CreateNew);
+            var location = LocateReachable(path, followLast: options.Mode != FileOpenMode.CreateNew);
             switch (location.Node)
             {
-                case null when mode == OpenMode.Read:
+                case null when options.Mode is FileOpenMode.Open or FileOpenMode.Truncate:
                     throw NotFound(path);
                 case null:
-                    var created = CreateFile();
+                    var created = CreateFile(options.CreatePermissions);
                     Attach(location);
                     Put(location.Parent, location.Name!, created);
-                    return Open(created, path, mode);
-                case not null when mode == OpenMode.CreateNew:
+                    return Open(created, path, options);
+                case not null when options.Mode == FileOpenMode.CreateNew:
                     throw AlreadyExists(path);
                 case VirtualFile file:
-                    if (mode != OpenMode.Read)
+                    if (options.Access.HasFlag(FileOpenAccess.Write))
                     {
                         // Whoever is reading it must see the changes, and find the locks.
                         Pin(location);
                     }
 
-                    return Open(file, path, mode);
+                    return Open(file, path, options);
                 case VirtualSpecialNode special:
-                    return mode == OpenMode.Read ? _lower!.OpenFile(special.LowerPath!, mode) : throw ChangingSpecialFile(path);
+                    return options.Access == FileOpenAccess.Read
+                        ? _lower!.OpenFile(special.LowerPath!, ForReading) // Whatever happens, nothing must be created there.
+                        : throw ChangingSpecialFile(path);
                 default:
                     throw IsADirectory(path);
             }
@@ -163,7 +211,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
             if (NeedsLower(file))
             {
                 // Its content is not needed now, but better to know immediately if it is not accessible.
-                _lower!.OpenFile(file.LowerPath!, OpenMode.Read).Dispose();
+                _lower!.OpenFile(file.LowerPath!, ForReading).Dispose();
             }
 
             Attach(to);
@@ -232,14 +280,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
                 CreateDirectory(parent);
             }
 
-            var location = LocateReachable(path, followLast: false);
-            if (location.Node is not null)
-            {
-                throw AlreadyExists(path);
-            }
-
-            Attach(location);
-            Put(location.Parent, location.Name!, CreateDirectory());
+            CreateNewDirectory(path, null);
         }
     }
 
@@ -262,9 +303,12 @@ public abstract class VirtualFileSystem : BaseFileSystem
                     break;
                 case { Kind: EntryKind.Link }:
                     // Delete the link, but only if it is a link to a directory.
-                    if (Locate(path, followLast: true).Node is not VirtualDirectory)
+                    switch (Locate(path, followLast: true).Node)
                     {
-                        goto default;
+                        case null:
+                            throw NotFound(path);
+                        case not VirtualDirectory:
+                            throw NotADirectory(path);
                     }
 
                     break;
@@ -282,7 +326,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
         var root = new VirtualDirectory(lowerPath, NameComparer) { IsAttached = true };
         if (lowerPath is null)
         {
-            root.Created = root.Modified = DateTimeOffset.UtcNow;
+            WithCurrentTime(root).Permissions = HasPermissions ? DefaultDirectoryPermissions : null;
         }
 
         _roots.Add(path, root);
@@ -297,17 +341,60 @@ public abstract class VirtualFileSystem : BaseFileSystem
         }
     }
 
-    private static VirtualFile CreateFile()
+    /// <summary>Adds something new to the tree, or fails if there is already something.</summary>
+    private void Add(string path, Func<VirtualNode> create)
     {
-        var now = DateTimeOffset.UtcNow;
-        return new VirtualFile(null) { Content = new PagedContent(), Created = now, Modified = now };
+        lock (_sync)
+        {
+            var location = LocateReachable(path, followLast: false);
+            if (location.Node is not null)
+            {
+                throw AlreadyExists(path);
+            }
+
+            Attach(location);
+            Put(location.Parent, location.Name!, create());
+        }
     }
 
-    private VirtualDirectory CreateDirectory()
+    /// <summary>Changes the metadata of an entry.</summary>
+    private void Change(string path, Action<VirtualNode> change)
     {
-        var now = DateTimeOffset.UtcNow;
-        return new VirtualDirectory(null, NameComparer) { Created = now, Modified = now };
+        lock (_sync)
+        {
+            var location = LocateReachable(path, followLast: true);
+            switch (location.Node)
+            {
+                case null:
+                    throw NotFound(path);
+                case VirtualSpecialNode:
+                    throw ChangingSpecialFile(path);
+                case var node:
+                    Pin(location);
+                    change(node);
+                    break;
+            }
+        }
     }
+
+    private static T WithCurrentTime<T>(T node)
+        where T : VirtualNode
+    {
+        node.Created = node.Modified = node.Accessed = DateTimeOffset.UtcNow;
+        return node;
+    }
+
+    private VirtualFile CreateFile(UnixPermissions? permissions) => WithCurrentTime(new VirtualFile(null)
+    {
+        Content = new PagedContent(),
+        Permissions = HasPermissions ? permissions ?? DefaultFilePermissions : null,
+    });
+
+    private VirtualDirectory CreateDirectory(UnixPermissions? permissions) =>
+        WithCurrentTime(new VirtualDirectory(null, NameComparer)
+        {
+            Permissions = HasPermissions ? permissions ?? DefaultDirectoryPermissions : null,
+        });
 
     private static VirtualFile GetFileToCopy(VirtualLocation location, string path) => location.Node switch
     {
@@ -320,9 +407,10 @@ public abstract class VirtualFileSystem : BaseFileSystem
     private static FileSystemException ChangingSpecialFile(string path) =>
         new(FileSystemError.NotSupported, $"Special files can only be read, moved or deleted: '{path}'.", path);
 
-    private VirtualOpenFile Open(VirtualFile file, string path, OpenMode mode)
+    private VirtualOpenFile Open(VirtualFile file, string path, FileOpenOptions options)
     {
-        var exclusive = mode is not (OpenMode.Read or OpenMode.Append);
+        var exclusive = options.Sharing == FileSharing.None;
+        var truncate = options.Mode is FileOpenMode.Create or FileOpenMode.Truncate;
         if (!file.CanLock(exclusive))
         {
             throw InUse(path);
@@ -333,19 +421,19 @@ public abstract class VirtualFileSystem : BaseFileSystem
             NativeFile? lower = null;
             if (NeedsLower(file))
             {
-                if (mode != OpenMode.Truncate)
+                if (!truncate)
                 {
-                    lower = _lower!.OpenFile(file.LowerPath!, OpenMode.Read);
+                    lower = _lower!.OpenFile(file.LowerPath!, ForReading);
                 }
 
-                if (mode != OpenMode.Read)
+                if (options.Access.HasFlag(FileOpenAccess.Write))
                 {
                     // It will not be possible to get it from there anymore.
                     file.Created ??= _lower!.Stat(file.LowerPath!, followLinks: false)?.Created;
                 }
             }
 
-            if (mode == OpenMode.Truncate)
+            if (truncate)
             {
                 file.Content = new PagedContent();
                 file.Modified = DateTimeOffset.UtcNow;
@@ -357,7 +445,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
                 _openLowerFiles[file.LowerPath!] = file;
             }
 
-            return new VirtualOpenFile(this, file, lower, exclusive, mode == OpenMode.Append);
+            return new VirtualOpenFile(this, file, lower, exclusive, options.Mode == FileOpenMode.Append);
         }
     }
 
@@ -395,6 +483,8 @@ public abstract class VirtualFileSystem : BaseFileSystem
         {
             null => location,
             FileSystemError.NotADirectory => throw NotADirectory(path),
+            FileSystemError.InvalidPath => throw new FileSystemException(
+                FileSystemError.InvalidPath, $"There are too many symbolic links: '{path}'.", path),
             _ => throw NotFound(path),
         };
     }
@@ -431,7 +521,12 @@ public abstract class VirtualFileSystem : BaseFileSystem
             var isLast = pending.Count == 0;
             if (node is { Kind: EntryKind.Link } && (!isLast || followLast))
             {
-                if (++links > MaxLinks || _lower!.ReadLink(node.LowerPath!) is not { } target || !Start(target))
+                if (++links > MaxLinks)
+                {
+                    return VirtualLocation.Unreachable(FileSystemError.InvalidPath);
+                }
+
+                if (GetTarget(node) is not { } target || !Start(target))
                 {
                     return VirtualLocation.Unreachable(FileSystemError.NotFound);
                 }
@@ -454,8 +549,22 @@ public abstract class VirtualFileSystem : BaseFileSystem
 
         bool Start(string from)
         {
-            var (root, names) = Split(from);
-            if (root is not null)
+            string? root;
+            string[] names;
+            try
+            {
+                (root, names) = Split(from);
+            }
+            catch (ArgumentException)
+            {
+                return false; // Links can contain anything.
+            }
+
+            if (root is "")
+            {
+                directories.RemoveRange(1, directories.Count - 1);
+            }
+            else if (root is not null)
             {
                 if (GetRoot(root) is not { } directory)
                 {
@@ -474,6 +583,8 @@ public abstract class VirtualFileSystem : BaseFileSystem
             return true;
         }
     }
+
+    private string? GetTarget(VirtualNode link) => link is VirtualLink { Target: var target } ? target : _lower!.ReadLink(link.LowerPath!);
 
     private VirtualDirectory? GetRoot(string path)
     {

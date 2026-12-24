@@ -23,6 +23,9 @@ public sealed unsafe partial class LinuxFileSystem
         [LibraryImport(Libc.Library, EntryPoint = "fstatfs", SetLastError = true)]
         public static partial int StatFileSystem(SafeHandle fd, long* buffer);
 
+        [LibraryImport(Libc.Library, EntryPoint = "fallocate", SetLastError = true)]
+        public static partial int Allocate(SafeHandle fd, int mode, long offset, long length);
+
         [LibraryImport(Libc.Library, EntryPoint = "fdopendir", SetLastError = true)]
         public static partial nint OpenDirectoryStream(int fd);
 

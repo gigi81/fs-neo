@@ -43,12 +43,21 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
     /// <returns>Zero or the error code.</returns>
     private protected abstract int RenameNoReplace(string source, string destination);
 
+    /// <summary>Reserves space for an open file without changing its length.</summary>
+    /// <returns>Zero or the error code.</returns>
+    private protected abstract int Preallocate(DescriptorHandle handle, long size);
+
     /// <summary>Whether a shared lock is harmless on the filesystem of an open file.</summary>
     private protected virtual bool CanLockShared(DescriptorHandle handle, bool canRead) => true;
 
     // Paths
 
     internal override string RootPath => UnixPath.Root;
+
+    internal override string TempPath =>
+        ResolvePath(Environment.GetEnvironmentVariable("TMPDIR") is { Length: > 0 } configured ? configured : "/tmp");
+
+    internal override string Separators => UnixPath.Separators;
 
     internal override string ResolvePath(string path) => UnixPath.Resolve(path, GetCurrentDirectory);
 
@@ -115,24 +124,76 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
     internal UnixStat StatOpenFile(DescriptorHandle handle, string path) =>
         TryStat(out var stat, null, handle, followLinks: true) ? stat : throw LastError(path);
 
-    internal override NativeFile OpenFile(string path, OpenMode mode)
+    internal override bool HasPermissions => true;
+
+    internal override void SetTimes(string path, DateTimeOffset? modified, DateTimeOffset? accessed, DateTimeOffset? created)
     {
-        var flags = mode switch
+        if (created is not null)
         {
-            OpenMode.Read => UnixConstants.ReadOnly,
-            OpenMode.Write or OpenMode.Truncate => UnixConstants.WriteOnly | _constants.Create,
-            OpenMode.CreateNew => UnixConstants.WriteOnly | _constants.Create | _constants.Exclusive,
-            OpenMode.Append => UnixConstants.WriteOnly | _constants.Create | _constants.Append,
-            OpenMode.ReadWrite => UnixConstants.ReadWrite | _constants.Create,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+            throw NotSupported(path, "changing the creation time");
+        }
+
+        var times = stackalloc long[4];
+        (times[0], times[1]) = accessed is { } a ? UnixStat.FromTime(a) : (0, _constants.KeepTime);
+        (times[2], times[3]) = modified is { } m ? UnixStat.FromTime(m) : (0, _constants.KeepTime);
+        if (Libc.SetTimes(_constants.CurrentDirectory, path, times, 0) != 0)
+        {
+            throw LastError(path);
+        }
+    }
+
+    internal override void SetPermissions(string path, UnixPermissions permissions)
+    {
+        if (Libc.SetMode(path, (uint)permissions) != 0)
+        {
+            throw LastError(path);
+        }
+    }
+
+    internal override void CreateSymbolicLink(string path, string target, bool isDirectory)
+    {
+        if (Libc.CreateSymbolicLink(target, path) != 0)
+        {
+            throw LastError(path);
+        }
+    }
+
+    internal override NativeFile OpenFile(string path, FileOpenOptions options)
+    {
+        var flags = options.Access switch
+        {
+            FileOpenAccess.Read => UnixConstants.ReadOnly,
+            FileOpenAccess.Write => UnixConstants.WriteOnly,
+            _ => UnixConstants.ReadWrite,
         };
-        var file = OpenFile(path, flags, DefaultFileMode, exclusive: mode is not (OpenMode.Read or OpenMode.Append), out _);
+        flags |= options.Mode switch
+        {
+            FileOpenMode.OpenOrCreate or FileOpenMode.Create => _constants.Create,
+            FileOpenMode.CreateNew => _constants.Create | _constants.Exclusive,
+            FileOpenMode.Append => _constants.Create | _constants.Append,
+            _ => 0,
+        };
+        var file = OpenFile(
+            path, flags, (uint?)options.CreatePermissions ?? DefaultFileMode, exclusive: options.Sharing == FileSharing.None, out _);
         try
         {
             // Not done while opening, because at that point somebody else may have the file locked.
-            if (mode == OpenMode.Truncate && file.CanSeek)
+            if (options.Mode is FileOpenMode.Create or FileOpenMode.Truncate && file.CanSeek)
             {
                 file.SetLength(0);
+            }
+
+            // This is only an optimization, so the only errors that matter are those that announce a lack of space.
+            if (options.PreallocationSize > 0 && file.CanSeek
+                && Preallocate(file.Handle, options.PreallocationSize) is var error
+                && (error is Errno.ENOSPC or Errno.EFBIG || error == _constants.EDQUOT))
+            {
+                if (options.Mode == FileOpenMode.CreateNew)
+                {
+                    Libc.Unlink(path);
+                }
+
+                throw NativeError(error, path);
             }
 
             return file;
@@ -180,7 +241,14 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         catch (FileSystemException e) when (overwrite && e.Error == FileSystemError.AlreadyExists)
         {
             created = false;
-            output = OpenFile(destination, UnixConstants.WriteOnly, 0, exclusive: true, out var destinationStat);
+
+            // What exists may be a link to a file that does not.
+            output = OpenFile(
+                destination,
+                UnixConstants.WriteOnly | _constants.Create,
+                sourceStat.Permissions,
+                exclusive: true,
+                out var destinationStat);
             if (destinationStat.Device == sourceStat.Device && destinationStat.Inode == sourceStat.Inode)
             {
                 output.Dispose();
@@ -200,7 +268,7 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
                 CopyContent(input, output, cancellationToken);
                 if (output.CanSeek)
                 {
-                    CopyTimes(sourceStat, output);
+                    CopyMetadata(sourceStat, output);
                 }
             }
         }
@@ -283,7 +351,8 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         }
     }
 
-    private protected override int MakeDirectory(string path) => Check(Libc.MakeDirectory(path, DefaultDirectoryMode));
+    private protected override int MakeDirectory(string path, UnixPermissions? permissions) =>
+        Check(Libc.MakeDirectory(path, (uint?)permissions ?? DefaultDirectoryMode));
 
     private protected override FileSystemError MapError(int nativeError) => nativeError switch
     {
@@ -294,7 +363,7 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         Errno.EISDIR => FileSystemError.IsADirectory,
         Errno.ETXTBSY => FileSystemError.InUse,
         _ when nativeError == _constants.EWOULDBLOCK => FileSystemError.InUse,
-        Errno.ENOSPC => FileSystemError.NoSpace,
+        Errno.ENOSPC or Errno.EFBIG => FileSystemError.NoSpace,
         Errno.EROFS => FileSystemError.ReadOnly,
         Errno.EXDEV => FileSystemError.DifferentVolume,
         _ when nativeError == _constants.ENOTEMPTY => FileSystemError.DirectoryNotEmpty,
@@ -355,7 +424,7 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
                 throw IsADirectory(path);
             }
 
-            if (stat.Kind == EntryKind.File && (exclusive || CanLockShared(handle, canRead: flags == UnixConstants.ReadOnly)))
+            if (stat.Kind == EntryKind.File && (exclusive || CanLockShared(handle, canRead: (flags & UnixConstants.WriteOnly) == 0)))
             {
                 // Some filesystems do not support locks: like .NET does, only care about conflicts.
                 if (!handle.TryLock(exclusive) && Marshal.GetLastPInvokeError() == _constants.EWOULDBLOCK)
@@ -373,22 +442,15 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         }
     }
 
-    private static void CopyTimes(UnixStat source, UnixFile destination)
+    private static void CopyMetadata(UnixStat source, UnixFile destination)
     {
-        var accessed = source.Accessed - DateTimeOffset.UnixEpoch;
-        var modified = source.Modified - DateTimeOffset.UnixEpoch;
         var times = stackalloc long[4];
-        (times[0], times[1]) = ToTimeSpec(accessed);
-        (times[2], times[3]) = ToTimeSpec(modified);
+        (times[0], times[1]) = UnixStat.FromTime(source.Accessed);
+        (times[2], times[3]) = UnixStat.FromTime(source.Modified);
 
-        // Not all filesystems support it, and the copy is good anyway.
+        // Not all filesystems support these, and the copy is good anyway.
+        _ = Libc.SetMode(destination.Handle, source.Permissions);
         _ = Libc.SetTimes(destination.Handle, times);
-
-        static (long Seconds, long Nanoseconds) ToTimeSpec(TimeSpan time)
-        {
-            var seconds = (long)Math.Floor((decimal)time.Ticks / TimeSpan.TicksPerSecond);
-            return (seconds, (time.Ticks - (seconds * TimeSpan.TicksPerSecond)) * 100);
-        }
     }
 
     private static void CopyContent(UnixFile input, UnixFile output, CancellationToken cancellationToken)
