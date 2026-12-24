@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/FileSystemNeo.Benchmarks/FileSystemNeo.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/FileSystemNeo.Abstractions/FileSystemNeo.Abstractions.csproj" />
     <Project Path="src/FileSystemNeo/FileSystemNeo.csproj" />
