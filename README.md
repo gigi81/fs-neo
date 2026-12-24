@@ -85,6 +85,19 @@ catch (FileSystemException e) when (e.Error == FileSystemError.NotFound)
 An overlay can be put on top of any of these, another overlay included. Write your code against `IFileSystem`, `IDirectory` and
 `IFile`, from the `FileSystemNeo.Abstractions` project, and it works on all of them.
 
+### Dependency injection
+
+With the `FileSystemNeo.Extensions.DependencyInjection` project, an application can take an `IFileSystem` from its container:
+
+```csharp
+services.AddNativeFileSystem();   // the disk
+services.AddInMemoryFileSystem(); // or memory
+services.AddOverlayFileSystem();  // or the disk, without changing it
+```
+
+`AddNativeFileSystem` leaves another filesystem in place, and the other two replace it. So the tests of an application can add
+`AddInMemoryFileSystem` before or after its own services, and never touch the disk.
+
 ## How it behaves
 
 The behavior follows the one of .NET: for example, `OpenWrite` keeps the content of an existing file, and deleting a file that does
@@ -116,6 +129,7 @@ dotnet run -c Release --project benchmarks/FileSystemNeo.Benchmarks -- --filter 
 |---|---|
 | `src/FileSystemNeo.Abstractions` | the interfaces, and helpers that work on any implementation |
 | `src/FileSystemNeo` | the implementations |
+| `src/FileSystemNeo.Extensions.DependencyInjection` | the registration with `Microsoft.Extensions.DependencyInjection` |
 | `tests/FileSystemNeo.Tests` | the tests, which run on Linux, Windows and macOS in CI |
 | `benchmarks/FileSystemNeo.Benchmarks` | the comparison with `System.IO` ([BenchmarkDotNet](https://benchmarkdotnet.org/)) |
 

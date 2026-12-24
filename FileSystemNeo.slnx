@@ -4,6 +4,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/FileSystemNeo.Abstractions/FileSystemNeo.Abstractions.csproj" />
+    <Project Path="src/FileSystemNeo.Extensions.DependencyInjection/FileSystemNeo.Extensions.DependencyInjection.csproj" />
     <Project Path="src/FileSystemNeo/FileSystemNeo.csproj" />
   </Folder>
   <Folder Name="/tests/">
