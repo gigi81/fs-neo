@@ -35,38 +35,45 @@ warm-up iterations. Smaller is better. The ratio is to the baseline: .NET async 
 
 | | .NET, async | .NET, sync | FileSystemNeo | Ratio | Allocated (.NET async / FileSystemNeo) |
 |---|---:|---:|---:|---:|---:|
-| Read a file, 4 KB | 9.9 µs | 3.3 µs | 20.9 µs | 2.11 | 4.4 / 5.1 KB |
-| Read a file, 1 MB | 574 µs | 262 µs | 514 µs | 0.90 | 1,026 / 1,027 KB |
-| Write a file, 4 KB | 505 µs | 385 µs | 478 µs | 0.95 | 0.4 / 1.1 KB |
-| Write a file, 1 MB | 1,815 µs | 1,667 µs | 1,611 µs | 0.89 | 0.4 / 1.1 KB |
-| Read a stream, 4 KB chunks | 6.4 ms | 2.2 ms | 9.7 ms | 1.51 | 0.6 / 1,313 KB |
-| Read a stream, 128 KB chunks | 1.8 ms | 1.1 ms | 2.1 ms | 1.18 | 0.6 / 42 KB |
-| Write a stream, 4 KB chunks | 34.3 ms | 27.2 ms | 39.2 ms | 1.14 | 0.6 / 1,249 KB |
-| Write a stream, 128 KB chunks | 2.5 ms | 1.7 ms | 3.2 ms | 1.29 | 0.6 / 40 KB |
-| Random read, per block | 1.25 µs | 0.51 µs | 1.27 µs | 1.02 | 0 / 184 B |
-| Random write, per block | 9.6 µs | 7.2 µs | 9.1 µs | 0.94 | 0 / 176 B |
+| Read a file, 4 KB | 5.5 µs | 2.5 µs | 8.2 µs | 1.50 | 4.4 / 4.9 KB |
+| Read a file, 1 MB | 313 µs | 161 µs | 274 µs | 0.88 | 1,026 / 1,027 KB |
+| Write a file, 4 KB | 176 µs | 136 µs | 171 µs | 0.97 | 0.4 / 0.9 KB |
+| Write a file, 1 MB | 1,081 µs | 888 µs | 901 µs | 0.84 | 0.4 / 0.9 KB |
+| Read a stream, 4 KB chunks | 3.1 ms | 1.4 ms | 3.7 ms | 1.17 | 0.6 / 1.0 KB |
+| Read a stream, 128 KB chunks | 0.92 ms | 0.77 ms | 0.96 ms | 1.04 | 0.6 / 1.0 KB |
+| Write a stream, 4 KB chunks | 23.7 ms | 21.7 ms | 26.2 ms | 1.11 | 0.6 / 1.0 KB |
+| Write a stream, 128 KB chunks | 1.5 ms | 1.4 ms | 1.7 ms | 1.12 | 0.6 / 1.0 KB |
+| Random read, per block | 0.77 µs | 0.32 µs | 0.82 µs | 1.06 | 0 / 0 B |
+| Random write, per block | 5.9 µs | 5.0 µs | 5.9 µs | 0.99 | 0 / 0 B |
 
 ### Entries
 
 | | .NET, sync | FileSystemNeo | Ratio | Allocated (.NET / FileSystemNeo) |
 |---|---:|---:|---:|---:|
-| List 1,000 files | 363 µs | 551 µs | 1.56 | 117 / 214 KB |
-| List 1,000 files in a tree | 536 µs | 897 µs | 1.68 | 141 / 255 KB |
-| List 1,000 files with metadata | 1,276 µs | 1,634 µs | 1.31 | 352 / 624 KB |
-| Exists | 0.57 µs | 2.49 µs | 4.34 | 0 / 136 B |
-| Get the metadata | 0.75 µs | 2.79 µs | 3.73 | 232 / 632 B |
-| Create and delete | 6.5 µs | 32.8 µs | 5.04 | 160 / 767 B |
-| Move | 4.1 µs | 11.8 µs | 2.89 | 0 / 339 B |
-| Copy over a file, 1 MB | 1,757 µs | 1,646 µs | 0.94 | 128 / 1,008 B |
+| List 1,000 files | 196 µs | 311 µs | 1.59 | 117 / 214 KB |
+| List 1,000 files in a tree | 401 µs | 632 µs | 1.58 | 141 / 255 KB |
+| List 1,000 files with metadata | 831 µs | 984 µs | 1.18 | 352 / 624 KB |
+| Exists | 0.48 µs | 1.47 µs | 3.07 | 0 / 136 B |
+| Get the metadata | 0.60 µs | 1.64 µs | 2.73 | 232 / 632 B |
+| Create and delete | 5.3 µs | 15.9 µs | 3.00 | 160 / 747 B |
+| Move | 3.3 µs | 4.2 µs | 1.30 | 0 / 326 B |
+| Copy over a file, 1 MB | 1,030 µs | 1,025 µs | 0.99 | 128 / 1,024 B |
 
 ### Notes on the numbers
 
 - They come from one virtual machine and a short job, and the files are in the cache of the system: they measure the cost of the
-  calls, not the speed of the disk. The errors are wide, up to about half of the mean for .NET when listing, so differences of
-  10 to 20 percent mean nothing.
+  calls, not the speed of the disk. Differences of 10 to 20 percent mean nothing, and the speed of the machine itself changes from
+  day to day: only compare numbers of the same run.
 - Only Linux was measured. Windows has asynchronous I/O of its own, and may be very different.
-- Whole files of 1 MB, random access and copies take the same time as with .NET, within the noise.
-- Small operations on entries take 2 to 26 µs longer than the synchronous calls of .NET. The trip to the thread pool is the
+- Whole files of 1 MB, random access and copies take about the same time as with .NET.
+- Small operations on entries take 1 to 11 µs longer than the synchronous calls of .NET. The trip to the thread pool is the
   obvious suspect, but how much of it that is was not measured.
-- Every asynchronous read or write allocates about 180 bytes or more, for the task and the closure that take it to the thread pool.
-  .NET allocates nothing, as it reuses the objects it needs. It adds up when reading or writing small chunks.
+
+## What the measurements led to
+
+- **Reads and writes reuse their objects.** Each one used to allocate about 180 bytes or more: 1.3 MB to read 16 MB in chunks of
+  4 KB. Now an open file keeps the object of its last operation for the next one, as .NET does, so only operations that overlap
+  allocate. What is left in the table is the cost of opening and closing the file.
+- **Copies on Linux are made by the kernel** (`copy_file_range`), and only go through a buffer when it cannot. Run side by side, that
+  is 5 to 10 percent faster for a cached file of 1 MB on ext4, which is within the noise. It should matter more on the filesystems
+  that can share the content between files (Btrfs, XFS) or copy it on the server (NFS), but none of these was measured.

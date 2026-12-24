@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using FileSystemNeo.Native;
@@ -13,6 +14,9 @@ internal sealed partial class WindowsFile : NativeFile
     private readonly ThreadPoolBoundHandle _boundHandle;
     private readonly string _path;
     private readonly bool _append;
+
+    /// <summary>The one to use next, unless it is being used: most files are read or written by one operation at a time.</summary>
+    private Operation? _idleOperation;
 
     /// <remarks>Takes ownership of the handle only if it succeeds.</remarks>
     public WindowsFile(WindowsFileSystem fileSystem, WindowsHandle handle, string path, bool append)
@@ -66,13 +70,14 @@ internal sealed partial class WindowsFile : NativeFile
     }
 
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, long offset, CancellationToken cancellationToken) =>
-        new(new Operation(this, buffer, offset, write: false, cancellationToken).Start());
+        StartOperation(buffer, offset, write: false, cancellationToken);
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, long offset, CancellationToken cancellationToken)
     {
         while (!buffer.IsEmpty)
         {
-            var count = await new Operation(this, buffer, offset, write: true, cancellationToken).Start().ConfigureAwait(false);
+            var count = await StartOperation(buffer, offset, write: true, cancellationToken).ConfigureAwait(false);
             EnsureProgress(count);
             buffer = buffer[count..];
             offset += count;
@@ -83,7 +88,14 @@ internal sealed partial class WindowsFile : NativeFile
     {
         _boundHandle.Dispose();
         _handle.Dispose();
+        Interlocked.Exchange(ref _idleOperation, null)?.Dispose();
     }
+
+    private ValueTask<int> StartOperation(
+        ReadOnlyMemory<byte> buffer, long offset, bool write, CancellationToken cancellationToken) =>
+        cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled<int>(cancellationToken)
+            : (Interlocked.Exchange(ref _idleOperation, null) ?? new Operation(this)).Start(buffer, offset, write, cancellationToken);
 
     private void EnsureProgress(int count)
     {

@@ -26,6 +26,10 @@ public sealed unsafe partial class LinuxFileSystem
         [LibraryImport(Libc.Library, EntryPoint = "fallocate", SetLastError = true)]
         public static partial int Allocate(SafeHandle fd, int mode, long offset, long length);
 
+        [LibraryImport(Libc.Library, EntryPoint = "copy_file_range", SetLastError = true)]
+        public static partial nint CopyRange(
+            SafeHandle source, long* sourceOffset, SafeHandle destination, long* destinationOffset, nuint count, uint flags);
+
         [LibraryImport(Libc.Library, EntryPoint = "fdopendir", SetLastError = true)]
         public static partial nint OpenDirectoryStream(int fd);
 
