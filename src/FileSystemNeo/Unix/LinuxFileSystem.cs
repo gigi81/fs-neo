@@ -110,6 +110,38 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
         return Check(Native.Allocate(handle, FALLOC_FL_KEEP_SIZE, 0, size));
     }
 
+    private protected override long CopyInsideOS(
+        DescriptorHandle source, DescriptorHandle destination, CancellationToken cancellationToken)
+    {
+        // Nothing can interrupt a call, so this is how much is copied before noticing a cancellation.
+        const int ChunkSize = 16 * 1024 * 1024;
+
+        // Some filesystems share the content between the files, and some network ones copy it on the server.
+        long offset = 0;
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                long sourceOffset = offset, destinationOffset = offset;
+                var count = Native.CopyRange(source, &sourceOffset, destination, &destinationOffset, ChunkSize, 0);
+                if (count > 0)
+                {
+                    offset += count;
+                }
+                else if (count == 0 || Marshal.GetLastPInvokeError() != Errno.EINTR)
+                {
+                    // The end, a special file that claims to be empty, or something that is not possible here.
+                    return offset;
+                }
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return offset; // Older versions of musl lack this function.
+        }
+    }
+
     private protected override nint OpenDirectoryStream(int fd) => Native.OpenDirectoryStream(fd);
 
     private protected override bool TryReadDirectory(DirectoryHandle directory, out RawDirectoryEntry entry)

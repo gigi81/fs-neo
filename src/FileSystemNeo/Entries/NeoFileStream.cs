@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using FileSystemNeo.Abstractions;
 using FileSystemNeo.Native;
 
@@ -171,6 +172,9 @@ internal sealed class NeoFileStream(NativeFile file, FileOpenOptions options) : 
         base.Dispose(disposing);
     }
 
+    // Like for any ValueTask, the results of these can only be awaited once, which is what allows not to allocate them.
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<int> ReadCore(Memory<byte> buffer, CancellationToken cancellationToken)
     {
         var count = await file.ReadAsync(buffer, _position, cancellationToken).ConfigureAwait(false);
@@ -178,6 +182,7 @@ internal sealed class NeoFileStream(NativeFile file, FileOpenOptions options) : 
         return count;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteCore(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
     {
         await file.WriteAsync(buffer, _position, cancellationToken).ConfigureAwait(false);

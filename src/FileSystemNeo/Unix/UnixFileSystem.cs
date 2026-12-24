@@ -47,6 +47,11 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
     /// <returns>Zero or the error code.</returns>
     private protected abstract int Preallocate(DescriptorHandle handle, long size);
 
+    /// <summary>Has the OS copy as much as it can of the content of a file, from the beginning, to an empty one.</summary>
+    /// <returns>How many bytes were copied. Can be less than there are, even zero, for any reason.</returns>
+    private protected virtual long CopyInsideOS(
+        DescriptorHandle source, DescriptorHandle destination, CancellationToken cancellationToken) => 0;
+
     /// <summary>Whether a shared lock is harmless on the filesystem of an open file.</summary>
     private protected virtual bool CanLockShared(DescriptorHandle handle, bool canRead) => true;
 
@@ -453,12 +458,13 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         _ = Libc.SetTimes(destination.Handle, times);
     }
 
-    private static void CopyContent(UnixFile input, UnixFile output, CancellationToken cancellationToken)
+    private void CopyContent(UnixFile input, UnixFile output, CancellationToken cancellationToken)
     {
+        // Whatever the reason why the OS stops, what is left (usually nothing) is copied here, or fails with the right error.
+        var offset = input.CanSeek && output.CanSeek ? CopyInsideOS(input.Handle, output.Handle, cancellationToken) : 0;
         var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         try
         {
-            long offset = 0;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
