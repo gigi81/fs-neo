@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using FileSystemNeo.Abstractions;
 using FileSystemNeo.Entries;
 using FileSystemNeo.Native;
@@ -12,6 +13,9 @@ namespace FileSystemNeo;
 /// </remarks>
 public abstract class BaseFileSystem : IFileSystem
 {
+    private const UnixPermissions AllWrite =
+        UnixPermissions.UserWrite | UnixPermissions.GroupWrite | UnixPermissions.OtherWrite;
+
     private protected BaseFileSystem()
     {
     }
@@ -42,6 +46,65 @@ public abstract class BaseFileSystem : IFileSystem
         }
 
         return new NeoFile(this, resolved);
+    }
+
+    /// <inheritdoc/>
+    public IDirectory TempDirectory => new NeoDirectory(this, TempPath);
+
+    /// <inheritdoc/>
+    public Task<ITempFile> CreateTempFile(string? prefix = null, CancellationToken cancellationToken = default)
+    {
+        var options = new FileOpenOptions
+        {
+            Mode = FileOpenMode.CreateNew,
+            Access = FileOpenAccess.Write,
+            CreatePermissions = UnixPermissions.UserRead | UnixPermissions.UserWrite,
+        };
+        return CreateTemp<ITempFile>(
+            prefix,
+            path =>
+            {
+                OpenFile(path, options).Dispose();
+                return new NeoTempFile(this, path);
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<ITempDirectory> CreateTempDirectory(string? prefix = null, CancellationToken cancellationToken = default) =>
+        CreateTemp<ITempDirectory>(
+            prefix,
+            path =>
+            {
+                CreateNewDirectory(
+                    path, UnixPermissions.UserRead | UnixPermissions.UserWrite | UnixPermissions.UserExecute);
+                return new NeoTempDirectory(this, path);
+            },
+            cancellationToken);
+
+    private Task<T> CreateTemp<T>(string? prefix, Func<string, T> create, CancellationToken cancellationToken)
+    {
+        ValidateName(prefix + "x");
+        return Run(
+            () =>
+            {
+                var directory = TempPath;
+                PrepareTempDirectory();
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var name = prefix + RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz0123456789", 12);
+                    try
+                    {
+                        return create(Combine(directory, name));
+                    }
+                    catch (FileSystemException e) when (e.Error == FileSystemError.AlreadyExists)
+                    {
+                        // Somebody else is already using this name.
+                    }
+                }
+            },
+            cancellationToken).AsTask();
     }
 
     /// <summary>Runs a blocking operation on the thread pool, unless the implementation knows better.</summary>
@@ -76,10 +139,18 @@ public abstract class BaseFileSystem : IFileSystem
 
     internal abstract string RootPath { get; }
 
+    internal abstract string TempPath { get; }
+
+    /// <summary>The characters that separate the names in a path. The first is the preferred one.</summary>
+    internal abstract string Separators { get; }
+
     /// <summary>How to tell whether two names in the same directory are the same.</summary>
     internal abstract StringComparer NameComparer { get; }
 
-    /// <summary>Separates the root, if there is one, from the names that follow it. These may include <c>..</c>.</summary>
+    /// <summary>
+    /// Separates the root, if there is one, from the names that follow it. These may include <c>..</c>. An empty root
+    /// stands for the one of whatever the path is relative to: Windows has such paths.
+    /// </summary>
     internal abstract (string? Root, string[] Names) Split(string path);
 
     /// <summary>Makes a path absolute and removes everything redundant from it.</summary>
@@ -101,7 +172,9 @@ public abstract class BaseFileSystem : IFileSystem
     /// <summary>Gets the metadata of an entry, or <see langword="null"/> if it does not exist.</summary>
     internal abstract EntryStat? Stat(string path, bool followLinks);
 
-    internal abstract NativeFile OpenFile(string path, OpenMode mode);
+    /// <param name="path">The path.</param>
+    /// <param name="options">The options, already validated. The buffer is not a concern of this method.</param>
+    internal abstract NativeFile OpenFile(string path, FileOpenOptions options);
 
     internal abstract void DeleteFile(string path);
 
@@ -118,9 +191,127 @@ public abstract class BaseFileSystem : IFileSystem
     /// <summary>Creates a directory and its missing parents. Does nothing if it already exists.</summary>
     internal abstract void CreateDirectory(string path);
 
+    /// <summary>Creates a directory, or fails if there is already something.</summary>
+    /// <param name="path">The path.</param>
+    /// <param name="permissions">The permissions, if the filesystem has them, or <see langword="null"/> for the usual ones.</param>
+    internal abstract void CreateNewDirectory(string path, UnixPermissions? permissions);
+
+    /// <summary>Makes sure that the directory for temporary files exists, where nobody else is supposed to do it.</summary>
+    internal virtual void PrepareTempDirectory()
+    {
+    }
+
+    // The next three follow links. A time that is null does not change.
+
+    internal abstract void SetTimes(string path, DateTimeOffset? modified, DateTimeOffset? accessed, DateTimeOffset? created);
+
+    internal abstract void SetPermissions(string path, UnixPermissions permissions);
+
+    /// <summary>Changes those of the <see cref="StoredAttributes"/>. The others are never passed.</summary>
+    internal abstract void SetAttributes(string path, FileSystemAttributes attributes);
+
+    /// <summary>The attributes that the filesystem is able to store as such.</summary>
+    internal abstract FileSystemAttributes StoredAttributes { get; }
+
+    internal abstract bool HasPermissions { get; }
+
+    /// <summary>Creates a symbolic link, or fails if there is already something.</summary>
+    internal abstract void CreateSymbolicLink(string path, string target, bool isDirectory);
+
     /// <summary>Gets the target of a symbolic link, or <see langword="null"/> if it cannot be determined.</summary>
     /// <returns>A path that is either absolute or relative to the directory of the link, and not necessarily resolved.</returns>
     internal abstract string? ReadLink(string path);
+
+    /// <summary>Gets the metadata of an entry, following links, or <see langword="null"/> if it does not exist.</summary>
+    /// <param name="path">The path.</param>
+    /// <param name="orLink">Whether to describe the link itself when its target cannot be reached.</param>
+    internal FileSystemEntryInfo? GetInfo(string path, bool orLink = false)
+    {
+        var stat = Stat(path, followLinks: false);
+        var isLink = stat?.Kind == EntryKind.Link;
+        if (isLink)
+        {
+            try
+            {
+                stat = Stat(path, followLinks: true) ?? (orLink ? stat : null);
+            }
+            catch (FileSystemException) when (orLink)
+            {
+            }
+        }
+
+        if (stat is not { } found)
+        {
+            return null;
+        }
+
+        var attributes = found.Attributes;
+        if (HasPermissions)
+        {
+            attributes |= HasHiddenName(path) ? FileSystemAttributes.Hidden : 0;
+            attributes |= (found.Permissions & AllWrite) == 0 ? FileSystemAttributes.ReadOnly : 0;
+        }
+
+        return new FileSystemEntryInfo
+        {
+            Type = found.Kind switch
+            {
+                EntryKind.File => FileSystemEntryType.File,
+                EntryKind.Directory => FileSystemEntryType.Directory,
+                _ => FileSystemEntryType.Other,
+            },
+            IsSymbolicLink = isLink,
+            Size = found.Size,
+            LastModified = found.Modified,
+            LastAccessed = found.Accessed,
+            Created = found.Created,
+            Attributes = attributes,
+            Permissions = found.Permissions,
+            UserId = found.UserId,
+            GroupId = found.GroupId,
+            LinkCount = found.LinkCount,
+            Id = found.Id,
+        };
+    }
+
+    /// <summary>Changes the attributes, translating them to whatever the filesystem has.</summary>
+    internal void ChangeAttributes(string path, FileSystemAttributes attributes)
+    {
+        var supported = StoredAttributes;
+        if (HasPermissions)
+        {
+            supported |= FileSystemAttributes.ReadOnly | (HasHiddenName(path) ? FileSystemAttributes.Hidden : 0);
+        }
+
+        if ((attributes & ~supported) is var unsupported and not 0)
+        {
+            throw NotSupported(path, $"the attributes {unsupported}");
+        }
+
+        if (HasPermissions)
+        {
+            var current = (Stat(path, followLinks: true) ?? throw NotFound(path)).Permissions ?? 0;
+            var permissions = attributes.HasFlag(FileSystemAttributes.ReadOnly) ? current & ~AllWrite
+                : (current & AllWrite) == 0 ? current | UnixPermissions.UserWrite
+                : current;
+            if (permissions != current)
+            {
+                SetPermissions(path, permissions);
+            }
+
+            if (HasHiddenName(path))
+            {
+                attributes &= ~FileSystemAttributes.Hidden;
+            }
+        }
+
+        if (StoredAttributes != 0)
+        {
+            SetAttributes(path, attributes & StoredAttributes);
+        }
+    }
+
+    private bool HasHiddenName(string path) => GetName(path).StartsWith('.');
 
     internal bool IsDirectory(string path) => Stat(path, followLinks: true)?.Kind == EntryKind.Directory;
 
@@ -138,6 +329,9 @@ public abstract class BaseFileSystem : IFileSystem
 
     internal static FileSystemException AlreadyExists(string path) =>
         new(FileSystemError.AlreadyExists, $"There is already something at the destination: '{path}'.", path);
+
+    internal static FileSystemException NotSupported(string path, string what) =>
+        new(FileSystemError.NotSupported, $"The filesystem does not support {what}: '{path}'.", path);
 
     internal static FileSystemException InUse(string path) =>
         new(FileSystemError.InUse, $"The file is in use: '{path}'.", path);

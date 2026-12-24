@@ -20,4 +20,24 @@ public readonly record struct FileSystemEntryInfo
 
     /// <summary>Creation time, or <see langword="null"/> when the filesystem does not record it.</summary>
     public required DateTimeOffset? Created { get; init; }
+
+    /// <summary>The attributes.</summary>
+    public FileSystemAttributes Attributes { get; init; }
+
+    /// <summary>The permissions, or <see langword="null"/> on Windows.</summary>
+    public UnixPermissions? Permissions { get; init; }
+
+    /// <summary>The number of the user that owns the entry, or <see langword="null"/> when there is no such thing.</summary>
+    public uint? UserId { get; init; }
+
+    /// <summary>The number of the group that owns the entry, or <see langword="null"/> when there is no such thing.</summary>
+    public uint? GroupId { get; init; }
+
+    /// <summary>
+    /// How many names the file has in the filesystem, or <see langword="null"/> when unknown. Not meaningful for directories.
+    /// </summary>
+    public long? LinkCount { get; init; }
+
+    /// <summary>What tells whether two paths lead to the same entry, or <see langword="null"/> when unknown.</summary>
+    public FileSystemEntryId? Id { get; init; }
 }

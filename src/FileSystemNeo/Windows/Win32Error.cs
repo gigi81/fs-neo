@@ -17,6 +17,7 @@ internal static class Win32Error
     public const int BadNetworkPath = 53;
     public const int BadNetworkName = 67;
     public const int FileExists = 80;
+    public const int InvalidParameter = 87;
     public const int BrokenPipe = 109;
     public const int DiskFull = 112;
     public const int InvalidName = 123;
@@ -29,5 +30,6 @@ internal static class Win32Error
     public const int IoPending = 997;
     public const int RequestAborted = 1235;
     public const int DiskQuotaExceeded = 1295;
+    public const int PrivilegeNotHeld = 1314;
     public const int CannotResolveFileName = 1921;
 }

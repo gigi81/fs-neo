@@ -1,3 +1,4 @@
+using FileSystemNeo.Abstractions;
 using FileSystemNeo.Unix;
 
 namespace FileSystemNeo;
@@ -5,7 +6,8 @@ namespace FileSystemNeo;
 /// <summary>A filesystem that only exists in memory. Every instance is independent and starts empty.</summary>
 /// <remarks>
 /// It works in the same way on every OS: there is a single root, <c>/</c>, which is also the current directory, and names
-/// are case-sensitive. Operations complete synchronously.
+/// are case-sensitive. Operations complete synchronously. Permissions are remembered, but have no effect. The directory for
+/// temporary files, <c>/tmp</c>, is only created when needed.
 /// </remarks>
 public sealed class InMemoryFileSystem : VirtualFileSystem
 {
@@ -14,6 +16,14 @@ public sealed class InMemoryFileSystem : VirtualFileSystem
         : base(null) => AddRoot(UnixPath.Root, null);
 
     internal override string RootPath => UnixPath.Root;
+
+    internal override string TempPath => "/tmp";
+
+    internal override string Separators => UnixPath.Separators;
+
+    internal override bool HasPermissions => true;
+
+    internal override FileSystemAttributes StoredAttributes => FileSystemAttributes.None;
 
     internal override StringComparer NameComparer => StringComparer.Ordinal;
 

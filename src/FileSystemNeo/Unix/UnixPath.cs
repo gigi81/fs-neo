@@ -3,6 +3,7 @@ namespace FileSystemNeo.Unix;
 internal static class UnixPath
 {
     public const string Root = "/";
+    public const string Separators = "/";
 
     /// <param name="path">The path to resolve.</param>
     /// <param name="getCurrentDirectory">Only called if the path is relative.</param>

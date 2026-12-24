@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using FileSystemNeo.Abstractions;
 using FileSystemNeo.Unix;
 
 namespace FileSystemNeo;
@@ -8,6 +9,8 @@ namespace FileSystemNeo;
 [SupportedOSPlatform("macos")]
 public sealed unsafe partial class MacFileSystem : UnixFileSystem
 {
+    private const uint HiddenFlag = 0x8000; // UF_HIDDEN
+
     private static readonly UnixConstants Constants = new()
     {
         Append = 0x8,
@@ -17,6 +20,8 @@ public sealed unsafe partial class MacFileSystem : UnixFileSystem
         Directory = 0x100000,
         CloseOnExec = 0x1000000,
         RemoveDirectory = 0x80,
+        CurrentDirectory = -2,
+        KeepTime = -2,
         ENAMETOOLONG = 63,
         ENOTEMPTY = 66,
         ELOOP = 62,
@@ -71,8 +76,82 @@ public sealed unsafe partial class MacFileSystem : UnixFileSystem
                 buffer.Inode,
                 UnixStat.ToTime(buffer.ModifiedSeconds, buffer.ModifiedNanoseconds),
                 UnixStat.ToTime(buffer.AccessedSeconds, buffer.AccessedNanoseconds),
-                UnixStat.ToTime(buffer.CreatedSeconds, buffer.CreatedNanoseconds));
+                UnixStat.ToTime(buffer.CreatedSeconds, buffer.CreatedNanoseconds))
+            {
+                UserId = buffer.UserId,
+                GroupId = buffer.GroupId,
+                LinkCount = buffer.LinkCount,
+                IsHidden = (buffer.Flags & HiddenFlag) != 0,
+            };
         return result == 0;
+    }
+
+    internal override FileSystemAttributes StoredAttributes => FileSystemAttributes.Hidden;
+
+    internal override void SetAttributes(string path, FileSystemAttributes attributes)
+    {
+        StatBuffer buffer;
+        if ((IsArm64 ? Native.Stat(path, &buffer) : Native.StatX64(path, &buffer)) != 0)
+        {
+            throw NativeError(Marshal.GetLastPInvokeError(), path);
+        }
+
+        var flags = attributes.HasFlag(FileSystemAttributes.Hidden) ? buffer.Flags | HiddenFlag : buffer.Flags & ~HiddenFlag;
+        if (flags != buffer.Flags && Native.SetFlags(path, flags) != 0)
+        {
+            throw NativeError(Marshal.GetLastPInvokeError(), path);
+        }
+    }
+
+    internal override void SetTimes(string path, DateTimeOffset? modified, DateTimeOffset? accessed, DateTimeOffset? created)
+    {
+        if (created is null && modified is not null && Stat(path, followLinks: true)?.Created is { } current && modified < current)
+        {
+            // The OS makes sure that nothing is modified before it is created, by changing the creation time.
+            created = current;
+        }
+
+        base.SetTimes(path, modified, accessed, null);
+        if (created is { } time)
+        {
+            const ushort ATTR_BIT_MAP_COUNT = 5;
+            const uint ATTR_CMN_CRTIME = 0x200;
+
+            var list = new AttributeList { Count = ATTR_BIT_MAP_COUNT, Common = ATTR_CMN_CRTIME };
+            var value = stackalloc long[2];
+            (value[0], value[1]) = UnixStat.FromTime(time);
+            if (Native.SetAttributeList(path, &list, value, 2 * sizeof(long), 0) != 0)
+            {
+                throw NativeError(Marshal.GetLastPInvokeError(), path);
+            }
+        }
+    }
+
+    private protected override int Preallocate(DescriptorHandle handle, long size)
+    {
+        const int F_PREALLOCATE = 42;
+        const uint F_ALLOCATECONTIG = 2;
+        const uint F_ALLOCATEALL = 4;
+        const int F_PEOFPOSMODE = 3;
+
+        var request = new PreallocationRequest
+        {
+            Flags = F_ALLOCATECONTIG | F_ALLOCATEALL,
+            PositionMode = F_PEOFPOSMODE,
+            Length = size,
+        };
+        if (Control(&request) == 0)
+        {
+            return 0;
+        }
+
+        // There may be enough space, just not in one piece.
+        request.Flags = F_ALLOCATEALL;
+        return Check(Control(&request));
+
+        int Control(void* argument) => IsArm64
+            ? Native.ControlArm64(handle, F_PREALLOCATE, 0, 0, 0, 0, 0, 0, argument)
+            : Native.ControlX64(handle, F_PREALLOCATE, argument);
     }
 
     private protected override nint OpenDirectoryStream(int fd) =>

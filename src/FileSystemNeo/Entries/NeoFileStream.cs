@@ -1,13 +1,14 @@
+using FileSystemNeo.Abstractions;
 using FileSystemNeo.Native;
 
 namespace FileSystemNeo.Entries;
 
 /// <summary>An unbuffered stream. It keeps its own position, so the one kept by the OS is never used for seekable files.</summary>
-internal sealed class NeoFileStream(NativeFile file, OpenMode mode) : Stream
+internal sealed class NeoFileStream(NativeFile file, FileOpenOptions options) : Stream
 {
-    private readonly bool _canRead = mode is OpenMode.Read or OpenMode.ReadWrite;
-    private readonly bool _canWrite = mode != OpenMode.Read;
-    private readonly bool _canSeek = mode != OpenMode.Append && file.CanSeek;
+    private readonly bool _canRead = options.Access.HasFlag(FileOpenAccess.Read);
+    private readonly bool _canWrite = options.Access.HasFlag(FileOpenAccess.Write);
+    private readonly bool _canSeek = options.Mode != FileOpenMode.Append && file.CanSeek;
     private long _position;
     private bool _disposed;
 

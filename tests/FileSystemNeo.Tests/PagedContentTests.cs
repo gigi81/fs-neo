@@ -1,3 +1,4 @@
+using FileSystemNeo.Abstractions;
 using FileSystemNeo.Virtual;
 
 namespace FileSystemNeo.Tests;
@@ -22,7 +23,7 @@ public class PagedContentTests
             await stream.WriteAsync(expected);
         }
 
-        using var lower = _lower.OpenFile("/lower", FileSystemNeo.Native.OpenMode.Read);
+        using var lower = _lower.OpenFile("/lower", new FileOpenOptions());
         var content = new PagedContent(lowerLength);
         for (var i = 0; i < 1000; i++)
         {

@@ -15,9 +15,18 @@ public abstract class OsFileSystem : BaseFileSystem
 
     /// <summary>Creates a single directory.</summary>
     /// <returns>Zero or the native error code.</returns>
-    private protected abstract int MakeDirectory(string path);
+    private protected abstract int MakeDirectory(string path, UnixPermissions? permissions = null);
 
     private protected abstract FileSystemError MapError(int nativeError);
+
+    internal override void CreateNewDirectory(string path, UnixPermissions? permissions)
+    {
+        var error = MakeDirectory(path, permissions);
+        if (error != 0)
+        {
+            throw NativeError(error, path);
+        }
+    }
 
     internal override void CreateDirectory(string path)
     {

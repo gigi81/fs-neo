@@ -46,8 +46,13 @@ public abstract class FileSystemTest(FileSystemKind kind)
         }
     }
 
-    protected static async Task Write(IFile file, string text)
+    protected static async Task Write(IFile file, string text, bool createParent = false)
     {
+        if (createParent)
+        {
+            await file.Parent!.Create();
+        }
+
         await file.Create();
         await using var stream = await file.OpenWrite();
         await stream.WriteAsync(Encoding.UTF8.GetBytes(text));

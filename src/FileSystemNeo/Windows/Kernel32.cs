@@ -8,11 +8,10 @@ internal static unsafe partial class Kernel32
 
     public const uint FILE_APPEND_DATA = 0x4;
     public const uint FILE_READ_ATTRIBUTES = 0x80;
+    public const uint FILE_WRITE_ATTRIBUTES = 0x100;
     public const uint SYNCHRONIZE = 0x100000;
     public const uint GENERIC_WRITE = 0x40000000;
     public const uint GENERIC_READ = 0x80000000;
-
-    public const uint FILE_SHARE_READ = 1;
 
     /// <summary><c>FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE</c></summary>
     public const uint SHARE_ALL = 7;
@@ -21,18 +20,28 @@ internal static unsafe partial class Kernel32
     public const uint CREATE_ALWAYS = 2;
     public const uint OPEN_EXISTING = 3;
     public const uint OPEN_ALWAYS = 4;
+    public const uint TRUNCATE_EXISTING = 5;
 
     public const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
     public const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     public const uint FILE_FLAG_OVERLAPPED = 0x40000000;
 
     public const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+    public const uint FILE_ATTRIBUTE_NORMAL = 0x80;
     public const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 
     public const uint FILE_TYPE_DISK = 1;
 
+    public const int FileBasicInfoClass = 0;
+    public const int FileAllocationInfo = 5;
     public const int FileEndOfFileInfo = 6;
     public const int FileAttributeTagInfo = 9;
+    public const int FileIdInfoClass = 18;
+
+    public const uint FSCTL_GET_REPARSE_POINT = 0x900A8;
+
+    public const uint SYMBOLIC_LINK_FLAG_DIRECTORY = 1;
+    public const uint SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE = 2;
 
     public const uint MOVEFILE_REPLACE_EXISTING = 1;
     public const uint MOVEFILE_COPY_ALLOWED = 2;
@@ -75,6 +84,17 @@ internal static unsafe partial class Kernel32
 
     [LibraryImport(Library, EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
     public static partial int GetFileInformationEx(SafeHandle file, int infoClass, void* info, uint size);
+
+    [LibraryImport(Library, EntryPoint = "DeviceIoControl", SetLastError = true)]
+    public static partial int DeviceControl(
+        SafeHandle device, uint code, void* input, uint inputSize, void* output, uint outputSize, uint* returned, NativeOverlapped* overlapped);
+
+    /// <returns>A <c>BOOLEAN</c>, which unlike the more common <c>BOOL</c> has a single byte.</returns>
+    [LibraryImport(Library, EntryPoint = "CreateSymbolicLinkW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial byte CreateSymbolicLink(string path, string target, uint flags);
+
+    [LibraryImport(Library, EntryPoint = "GetTempPathW", SetLastError = true)]
+    public static partial uint GetTempPath(uint length, char* buffer);
 
     [LibraryImport(Library, EntryPoint = "DeleteFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int DeleteFile(string path);
