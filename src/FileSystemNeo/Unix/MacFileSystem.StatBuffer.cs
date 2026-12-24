@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo;
 
-public sealed unsafe partial class MacFileSystem
+public sealed partial class MacFileSystem
 {
     /// <summary><c>struct stat</c> with 64-bit inode numbers.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 144)]

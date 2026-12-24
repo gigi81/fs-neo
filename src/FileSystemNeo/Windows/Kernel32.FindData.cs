@@ -2,10 +2,10 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo.Windows;
 
-internal static unsafe partial class Kernel32
+internal static partial class Kernel32
 {
     /// <summary><c>WIN32_FIND_DATAW</c></summary>
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Size = 592)] // Ends with a short name of 14 characters, which is never asked for.
     internal struct FindData
     {
         public uint Attributes;
@@ -16,7 +16,6 @@ internal static unsafe partial class Kernel32
         public uint SizeLow;
         public uint ReparseTag;
         public uint Reserved;
-        public fixed ushort Name[260];
-        public fixed ushort AlternateName[14];
+        public FileName Name;
     }
 }

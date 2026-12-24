@@ -1,10 +1,10 @@
-using System.Runtime.InteropServices;
+using System.Text;
 using FileSystemNeo.Native;
 
 namespace FileSystemNeo.Unix;
 
 /// <remarks>Names that are not valid UTF-8 cannot be represented faithfully as strings, so those entries are not reachable.</remarks>
-internal sealed unsafe class UnixDirectoryReader(UnixFileSystem fileSystem, DirectoryHandle handle, string path) : DirectoryReader
+internal sealed class UnixDirectoryReader(UnixFileSystem fileSystem, DirectoryHandle handle, string path) : DirectoryReader
 {
     public override bool TryRead(out ListedEntry entry)
     {
@@ -15,7 +15,7 @@ internal sealed unsafe class UnixDirectoryReader(UnixFileSystem fileSystem, Dire
                 continue;
             }
 
-            var name = Marshal.PtrToStringUTF8((nint)raw.Name)!;
+            var name = Encoding.UTF8.GetString(raw.Name);
             EntryKind kind;
             long? size = null;
             switch (raw.Type)

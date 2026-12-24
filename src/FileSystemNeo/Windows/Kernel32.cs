@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo.Windows;
 
-internal static unsafe partial class Kernel32
+internal static partial class Kernel32
 {
     private const string Library = "kernel32";
 
@@ -56,51 +56,57 @@ internal static unsafe partial class Kernel32
 
     [LibraryImport(Library, EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint CreateFile(
-        string path, uint access, uint share, void* security, uint disposition, uint flags, nint template);
+        string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
 
     [LibraryImport(Library, EntryPoint = "ReadFile", SetLastError = true)]
-    public static partial int ReadFile(SafeHandle file, byte* buffer, uint count, uint* read, NativeOverlapped* overlapped);
+    public static unsafe partial int ReadFile(SafeHandle file, byte* buffer, uint count, uint* read, NativeOverlapped* overlapped);
 
     [LibraryImport(Library, EntryPoint = "WriteFile", SetLastError = true)]
-    public static partial int WriteFile(SafeHandle file, byte* buffer, uint count, uint* written, NativeOverlapped* overlapped);
+    public static unsafe partial int WriteFile(SafeHandle file, byte* buffer, uint count, uint* written, NativeOverlapped* overlapped);
 
     [LibraryImport(Library, EntryPoint = "GetOverlappedResult", SetLastError = true)]
-    public static partial int GetOverlappedResult(SafeHandle file, NativeOverlapped* overlapped, uint* transferred, int wait);
+    public static unsafe partial int GetOverlappedResult(SafeHandle file, NativeOverlapped* overlapped, uint* transferred, int wait);
 
     [LibraryImport(Library, EntryPoint = "CancelIoEx", SetLastError = true)]
-    public static partial int CancelIoEx(SafeHandle file, NativeOverlapped* overlapped);
+    public static unsafe partial int CancelIoEx(SafeHandle file, NativeOverlapped* overlapped);
 
     [LibraryImport(Library, EntryPoint = "GetFileType", SetLastError = true)]
     public static partial uint GetFileType(SafeHandle file);
 
     [LibraryImport(Library, EntryPoint = "GetFileSizeEx", SetLastError = true)]
-    public static partial int GetFileSize(SafeHandle file, long* size);
+    public static partial int GetFileSize(SafeHandle file, out long size);
 
     [LibraryImport(Library, EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
-    public static partial int SetFileInformation(SafeHandle file, int infoClass, void* info, uint size);
+    public static partial int SetFileInformation(SafeHandle file, int infoClass, in long info, uint size);
+
+    [LibraryImport(Library, EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
+    public static partial int SetFileInformation(SafeHandle file, int infoClass, in FileBasicInfo info, uint size);
 
     [LibraryImport(Library, EntryPoint = "GetFileInformationByHandle", SetLastError = true)]
-    public static partial int GetFileInformation(SafeHandle file, ByHandleFileInformation* info);
+    public static partial int GetFileInformation(SafeHandle file, out ByHandleFileInformation info);
 
     [LibraryImport(Library, EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
-    public static partial int GetFileInformationEx(SafeHandle file, int infoClass, void* info, uint size);
+    public static partial int GetFileInformationEx(SafeHandle file, int infoClass, out AttributeTagInfo info, uint size);
+
+    [LibraryImport(Library, EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    public static partial int GetFileInformationEx(SafeHandle file, int infoClass, out FileIdInfo info, uint size);
 
     [LibraryImport(Library, EntryPoint = "DeviceIoControl", SetLastError = true)]
     public static partial int DeviceControl(
-        SafeHandle device, uint code, void* input, uint inputSize, void* output, uint outputSize, uint* returned, NativeOverlapped* overlapped);
+        SafeHandle device, uint code, nint input, uint inputSize, Span<byte> output, uint outputSize, out uint returned, nint overlapped);
 
     /// <returns>A <c>BOOLEAN</c>, which unlike the more common <c>BOOL</c> has a single byte.</returns>
     [LibraryImport(Library, EntryPoint = "CreateSymbolicLinkW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial byte CreateSymbolicLink(string path, string target, uint flags);
 
-    [LibraryImport(Library, EntryPoint = "GetTempPathW", SetLastError = true)]
-    public static partial uint GetTempPath(uint length, char* buffer);
+    [LibraryImport(Library, EntryPoint = "GetTempPathW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial uint GetTempPath(uint length, Span<char> buffer);
 
     [LibraryImport(Library, EntryPoint = "DeleteFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int DeleteFile(string path);
 
     [LibraryImport(Library, EntryPoint = "CreateDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    public static partial int CreateDirectory(string path, void* security);
+    public static partial int CreateDirectory(string path, nint security);
 
     [LibraryImport(Library, EntryPoint = "RemoveDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int RemoveDirectory(string path);
@@ -108,27 +114,33 @@ internal static unsafe partial class Kernel32
     [LibraryImport(Library, EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int MoveFile(string source, string destination, uint flags);
 
+    /// <param name="source">The source.</param>
+    /// <param name="destination">The destination.</param>
+    /// <param name="progress">A callback.</param>
+    /// <param name="data">What to pass to the callback.</param>
+    /// <param name="cancel">Points to a <c>BOOL</c> that is read during the copy, so it must not move.</param>
+    /// <param name="flags">The flags.</param>
     [LibraryImport(Library, EntryPoint = "CopyFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    public static partial int CopyFile(string source, string destination, void* progress, void* data, int* cancel, uint flags);
+    public static partial int CopyFile(string source, string destination, nint progress, nint data, nint cancel, uint flags);
 
     [LibraryImport(Library, EntryPoint = "FindFirstFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint FindFirstFile(
-        string pattern, int infoLevel, FindData* data, int searchOperation, void* filter, uint flags);
+        string pattern, int infoLevel, ref FindData data, int searchOperation, nint filter, uint flags);
 
     [LibraryImport(Library, EntryPoint = "FindNextFileW", SetLastError = true)]
-    public static partial int FindNextFile(SafeHandle find, FindData* data);
+    public static partial int FindNextFile(SafeHandle find, ref FindData data);
 
     [LibraryImport(Library, EntryPoint = "FindClose")]
     public static partial int FindClose(nint find);
 
     [LibraryImport(Library, EntryPoint = "GetFullPathNameW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    public static partial uint GetFullPathName(string path, uint length, char* buffer, char** filePart);
+    public static partial uint GetFullPathName(string path, uint length, Span<char> buffer, nint filePart);
 
-    [LibraryImport(Library, EntryPoint = "GetSystemWindowsDirectoryW", SetLastError = true)]
-    public static partial uint GetSystemWindowsDirectory(char* buffer, uint length);
+    [LibraryImport(Library, EntryPoint = "GetSystemWindowsDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial uint GetSystemWindowsDirectory(Span<char> buffer, uint length);
 
-    [LibraryImport(Library, EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
-    public static partial uint GetFinalPathName(SafeHandle file, char* buffer, uint length, uint flags);
+    [LibraryImport(Library, EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial uint GetFinalPathName(SafeHandle file, Span<char> buffer, uint length, uint flags);
 
     [LibraryImport(Library, EntryPoint = "GetLogicalDrives", SetLastError = true)]
     public static partial uint GetLogicalDrives();

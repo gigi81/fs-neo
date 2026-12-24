@@ -31,15 +31,12 @@ internal sealed partial class WindowsFile : NativeFile
 
     public override bool CanSeek { get; }
 
-    public override unsafe long GetLength()
-    {
-        long size;
-        return Kernel32.GetFileSize(_handle, &size) != 0 ? size : throw Error(Marshal.GetLastPInvokeError());
-    }
+    public override long GetLength() =>
+        Kernel32.GetFileSize(_handle, out var size) != 0 ? size : throw Error(Marshal.GetLastPInvokeError());
 
-    public override unsafe void SetLength(long length)
+    public override void SetLength(long length)
     {
-        if (Kernel32.SetFileInformation(_handle, Kernel32.FileEndOfFileInfo, &length, sizeof(long)) == 0)
+        if (Kernel32.SetFileInformation(_handle, Kernel32.FileEndOfFileInfo, in length, sizeof(long)) == 0)
         {
             throw Error(Marshal.GetLastPInvokeError());
         }

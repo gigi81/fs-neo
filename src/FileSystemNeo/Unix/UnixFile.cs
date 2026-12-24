@@ -8,7 +8,7 @@ namespace FileSystemNeo.Unix;
 /// Unix has no portable asynchronous I/O for regular files, so the asynchronous methods make blocking calls from the
 /// thread pool. This means that cancellation is only observed before a call starts.
 /// </remarks>
-internal sealed unsafe partial class UnixFile(
+internal sealed partial class UnixFile(
     UnixFileSystem fileSystem, DescriptorHandle handle, string path, bool isRegular, bool append) : NativeFile
 {
     /// <summary>The one to use next, unless it is being used: most files are read or written by one operation at a time.</summary>
@@ -30,20 +30,17 @@ internal sealed unsafe partial class UnixFile(
 
     public override int Read(Span<byte> buffer, long offset)
     {
-        fixed (byte* pointer = buffer)
+        while (true)
         {
-            while (true)
+            var count = isRegular
+                ? Libc.PositionedRead(handle, buffer, (nuint)buffer.Length, offset)
+                : Libc.Read(handle, buffer, (nuint)buffer.Length);
+            if (count >= 0)
             {
-                var count = isRegular
-                    ? Libc.PositionedRead(handle, pointer, (nuint)buffer.Length, offset)
-                    : Libc.Read(handle, pointer, (nuint)buffer.Length);
-                if (count >= 0)
-                {
-                    return (int)count;
-                }
-
-                ThrowUnlessInterrupted();
+                return (int)count;
             }
+
+            ThrowUnlessInterrupted();
         }
     }
 
@@ -51,14 +48,9 @@ internal sealed unsafe partial class UnixFile(
     {
         while (!buffer.IsEmpty)
         {
-            nint count;
-            fixed (byte* pointer = buffer)
-            {
-                count = isRegular && !append
-                    ? Libc.PositionedWrite(handle, pointer, (nuint)buffer.Length, offset)
-                    : Libc.Write(handle, pointer, (nuint)buffer.Length);
-            }
-
+            var count = isRegular && !append
+                ? Libc.PositionedWrite(handle, buffer, (nuint)buffer.Length, offset)
+                : Libc.Write(handle, buffer, (nuint)buffer.Length);
             if (count < 0)
             {
                 ThrowUnlessInterrupted();

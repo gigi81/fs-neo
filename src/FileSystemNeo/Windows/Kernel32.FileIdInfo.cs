@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo.Windows;
 
-internal static unsafe partial class Kernel32
+internal static partial class Kernel32
 {
     /// <summary><c>FILE_ID_INFO</c></summary>
     [StructLayout(LayoutKind.Sequential)]

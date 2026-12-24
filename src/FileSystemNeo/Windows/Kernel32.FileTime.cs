@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo.Windows;
 
-internal static unsafe partial class Kernel32
+internal static partial class Kernel32
 {
     /// <summary><c>FILETIME</c>, which is only aligned to 4 bytes.</summary>
     [StructLayout(LayoutKind.Sequential)]

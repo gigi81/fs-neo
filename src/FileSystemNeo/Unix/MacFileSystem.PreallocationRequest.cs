@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo;
 
-public sealed unsafe partial class MacFileSystem
+public sealed partial class MacFileSystem
 {
     /// <summary><c>fstore_t</c></summary>
     [StructLayout(LayoutKind.Sequential)]

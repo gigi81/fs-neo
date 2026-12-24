@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using FileSystemNeo.Abstractions;
@@ -8,7 +9,7 @@ namespace FileSystemNeo;
 
 /// <summary>The filesystem of Windows.</summary>
 [SupportedOSPlatform("windows")]
-public sealed unsafe class WindowsFileSystem : OsFileSystem
+public sealed class WindowsFileSystem : OsFileSystem
 {
     /// <summary>Creates the filesystem.</summary>
     /// <exception cref="PlatformNotSupportedException">The process is not running on Windows.</exception>
@@ -27,9 +28,9 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         get
         {
             const int MaxPath = 260;
-            var buffer = stackalloc char[MaxPath];
+            Span<char> buffer = stackalloc char[MaxPath];
             var length = Kernel32.GetSystemWindowsDirectory(buffer, MaxPath);
-            return length >= 3 ? new string(buffer, 0, 3) : throw LastError("Windows");
+            return length >= 3 ? new string(buffer[..3]) : throw LastError("Windows");
         }
     }
 
@@ -38,9 +39,9 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         get
         {
             const int MaxLength = 261; // Documented as the maximum, for this function only.
-            var buffer = stackalloc char[MaxLength + 1];
+            Span<char> buffer = stackalloc char[MaxLength + 1];
             var length = Kernel32.GetTempPath(MaxLength + 1, buffer);
-            return length > 0 ? ResolvePath(new string(buffer, 0, (int)length)) : throw LastError("TEMP");
+            return length > 0 ? ResolvePath(new string(buffer[..(int)length])) : throw LastError("TEMP");
         }
     }
 
@@ -51,21 +52,18 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         var buffer = new char[260];
         while (true)
         {
-            fixed (char* pointer = buffer)
+            var length = Kernel32.GetFullPathName(path, (uint)buffer.Length, buffer, 0);
+            if (length == 0)
             {
-                var length = Kernel32.GetFullPathName(path, (uint)buffer.Length, pointer, null);
-                if (length == 0)
-                {
-                    throw LastError(path);
-                }
-
-                if (length < buffer.Length)
-                {
-                    return WindowsPath.Canonicalize(new string(pointer, 0, (int)length));
-                }
-
-                buffer = new char[length + 1];
+                throw LastError(path);
             }
+
+            if (length < buffer.Length)
+            {
+                return WindowsPath.Canonicalize(new string(buffer, 0, (int)length));
+            }
+
+            buffer = new char[length + 1];
         }
     }
 
@@ -110,7 +108,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             WindowsPath.ToNative(path),
             Kernel32.FILE_READ_ATTRIBUTES,
             Kernel32.SHARE_ALL,
-            null,
+            0,
             Kernel32.OPEN_EXISTING,
             flags,
             0));
@@ -124,8 +122,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
                 : throw NativeError(error, path);
         }
 
-        Kernel32.ByHandleFileInformation info;
-        if (Kernel32.GetFileInformation(handle, &info) == 0)
+        if (Kernel32.GetFileInformation(handle, out var info) == 0)
         {
             throw LastError(path);
         }
@@ -133,9 +130,8 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         uint tag = 0;
         if (!followLinks && (info.Attributes & Kernel32.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
         {
-            Kernel32.AttributeTagInfo tagInfo;
             if (Kernel32.GetFileInformationEx(
-                handle, Kernel32.FileAttributeTagInfo, &tagInfo, (uint)sizeof(Kernel32.AttributeTagInfo)) == 0)
+                handle, Kernel32.FileAttributeTagInfo, out Kernel32.AttributeTagInfo tagInfo, (uint)Unsafe.SizeOf<Kernel32.AttributeTagInfo>()) == 0)
             {
                 throw LastError(path);
             }
@@ -159,8 +155,8 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
     private static FileSystemEntryId GetId(WindowsHandle handle, in Kernel32.ByHandleFileInformation info)
     {
         // The older function only has 64 bits, which are not enough for ReFS. But not all filesystems support the newer.
-        Kernel32.FileIdInfo id;
-        return Kernel32.GetFileInformationEx(handle, Kernel32.FileIdInfoClass, &id, (uint)sizeof(Kernel32.FileIdInfo)) != 0
+        return Kernel32.GetFileInformationEx(
+            handle, Kernel32.FileIdInfoClass, out Kernel32.FileIdInfo id, (uint)Unsafe.SizeOf<Kernel32.FileIdInfo>()) != 0
             ? new FileSystemEntryId(id.VolumeSerialNumber, new UInt128(id.High, id.Low))
             : new FileSystemEntryId(info.VolumeSerialNumber, ((ulong)info.IndexHigh << 32) | info.IndexLow);
     }
@@ -181,14 +177,13 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             Created = created?.ToFileTime() ?? 0,
         };
         using var handle = OpenToChangeMetadata(path);
-        SetBasicInfo(handle, &info, path);
+        SetBasicInfo(handle, info, path);
     }
 
     internal override void SetAttributes(string path, FileSystemAttributes attributes)
     {
         using var handle = OpenToChangeMetadata(path);
-        Kernel32.ByHandleFileInformation current;
-        if (Kernel32.GetFileInformation(handle, &current) == 0)
+        if (Kernel32.GetFileInformation(handle, out var current) == 0)
         {
             throw LastError(path);
         }
@@ -196,7 +191,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         // There are more attributes than those that can be changed here, and they must stay as they are.
         var all = (current.Attributes & ~((uint)StoredAttributes | Kernel32.FILE_ATTRIBUTE_NORMAL)) | (uint)attributes;
         var info = new Kernel32.FileBasicInfo { Attributes = all == 0 ? Kernel32.FILE_ATTRIBUTE_NORMAL : all };
-        SetBasicInfo(handle, &info, path);
+        SetBasicInfo(handle, info, path);
     }
 
     private WindowsHandle OpenToChangeMetadata(string path)
@@ -205,16 +200,16 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             WindowsPath.ToNative(path),
             Kernel32.FILE_READ_ATTRIBUTES | Kernel32.FILE_WRITE_ATTRIBUTES,
             Kernel32.SHARE_ALL,
-            null,
+            0,
             Kernel32.OPEN_EXISTING,
             Kernel32.FILE_FLAG_BACKUP_SEMANTICS,
             0));
         return handle.IsInvalid ? throw LastError(path) : handle;
     }
 
-    private void SetBasicInfo(WindowsHandle handle, Kernel32.FileBasicInfo* info, string path)
+    private void SetBasicInfo(WindowsHandle handle, in Kernel32.FileBasicInfo info, string path)
     {
-        if (Kernel32.SetFileInformation(handle, Kernel32.FileBasicInfoClass, info, (uint)sizeof(Kernel32.FileBasicInfo)) == 0)
+        if (Kernel32.SetFileInformation(handle, Kernel32.FileBasicInfoClass, in info, (uint)Unsafe.SizeOf<Kernel32.FileBasicInfo>()) == 0)
         {
             throw LastError(path);
         }
@@ -250,7 +245,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             WindowsPath.ToNative(path),
             Kernel32.FILE_READ_ATTRIBUTES,
             Kernel32.SHARE_ALL,
-            null,
+            0,
             Kernel32.OPEN_EXISTING,
             Kernel32.FILE_FLAG_BACKUP_SEMANTICS | Kernel32.FILE_FLAG_OPEN_REPARSE_POINT,
             0));
@@ -259,23 +254,17 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             return null;
         }
 
-        Kernel32.AttributeTagInfo tag;
         if (Kernel32.GetFileInformationEx(
-                link, Kernel32.FileAttributeTagInfo, &tag, (uint)sizeof(Kernel32.AttributeTagInfo)) == 0
+                link, Kernel32.FileAttributeTagInfo, out Kernel32.AttributeTagInfo tag, (uint)Unsafe.SizeOf<Kernel32.AttributeTagInfo>()) == 0
             || GetKind(tag.Attributes, tag.ReparseTag) != EntryKind.Link)
         {
             return null;
         }
 
         var data = new byte[ReparsePoint.MaxSize];
-        fixed (byte* pointer = data)
+        if (Kernel32.DeviceControl(link, Kernel32.FSCTL_GET_REPARSE_POINT, 0, 0, data, (uint)data.Length, out _, 0) == 0)
         {
-            uint size;
-            if (Kernel32.DeviceControl(
-                link, Kernel32.FSCTL_GET_REPARSE_POINT, null, 0, pointer, (uint)data.Length, &size, null) == 0)
-            {
-                return null;
-            }
+            return null;
         }
 
         // There are other kinds of links. The OS can at least tell where they end up.
@@ -288,7 +277,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
             WindowsPath.ToNative(path),
             Kernel32.FILE_READ_ATTRIBUTES,
             Kernel32.SHARE_ALL,
-            null,
+            0,
             Kernel32.OPEN_EXISTING,
             Kernel32.FILE_FLAG_BACKUP_SEMANTICS,
             0));
@@ -300,21 +289,18 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         var buffer = new char[260];
         while (true)
         {
-            fixed (char* pointer = buffer)
+            var length = Kernel32.GetFinalPathName(handle, buffer, (uint)buffer.Length, 0);
+            if (length == 0)
             {
-                var length = Kernel32.GetFinalPathName(handle, pointer, (uint)buffer.Length, 0);
-                if (length == 0)
-                {
-                    return null;
-                }
-
-                if (length < buffer.Length)
-                {
-                    return WindowsPath.FromNative(new string(pointer, 0, (int)length));
-                }
-
-                buffer = new char[length + 1];
+                return null;
             }
+
+            if (length < buffer.Length)
+            {
+                return WindowsPath.FromNative(new string(buffer, 0, (int)length));
+            }
+
+            buffer = new char[length + 1];
         }
     }
 
@@ -351,7 +337,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         // The values of FileSharing are the ones of the OS.
         var share = (uint)options.Sharing;
         var handle = new WindowsHandle(Kernel32.CreateFile(
-            WindowsPath.ToNative(path), access, share, null, disposition, Kernel32.FILE_FLAG_OVERLAPPED, 0));
+            WindowsPath.ToNative(path), access, share, 0, disposition, Kernel32.FILE_FLAG_OVERLAPPED, 0));
         if (handle.IsInvalid)
         {
             throw FileError(Marshal.GetLastPInvokeError(), path);
@@ -376,7 +362,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
     private void Preallocate(WindowsHandle handle, string path, FileOpenOptions options)
     {
         var size = options.PreallocationSize;
-        if (Kernel32.SetFileInformation(handle, Kernel32.FileAllocationInfo, &size, sizeof(long)) != 0)
+        if (Kernel32.SetFileInformation(handle, Kernel32.FileAllocationInfo, in size, sizeof(long)) != 0)
         {
             return;
         }
@@ -416,9 +402,9 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
         var succeeded = Kernel32.CopyFile(
             WindowsPath.ToNative(source),
             WindowsPath.ToNative(destination),
-            null,
-            null,
-            (int*)Marshal.UnsafeAddrOfPinnedArrayElement(cancel, 0),
+            0,
+            0,
+            Marshal.UnsafeAddrOfPinnedArrayElement(cancel, 0),
             overwrite ? 0 : Kernel32.COPY_FILE_FAIL_IF_EXISTS);
         if (succeeded != 0)
         {
@@ -465,7 +451,7 @@ public sealed unsafe class WindowsFileSystem : OsFileSystem
     }
 
     private protected override int MakeDirectory(string path, UnixPermissions? permissions) =>
-        Kernel32.CreateDirectory(WindowsPath.ToNative(path), null) != 0 ? 0 : Marshal.GetLastPInvokeError();
+        Kernel32.CreateDirectory(WindowsPath.ToNative(path), 0) != 0 ? 0 : Marshal.GetLastPInvokeError();
 
     private protected override FileSystemError MapError(int nativeError) => nativeError switch
     {

@@ -8,7 +8,7 @@ using FileSystemNeo.Unix;
 namespace FileSystemNeo;
 
 /// <summary>What Linux and macOS have in common, which is almost everything except the ABI.</summary>
-public abstract unsafe class UnixFileSystem : OsFileSystem
+public abstract class UnixFileSystem : OsFileSystem
 {
     // Restricted further by the umask of the process.
     private const uint DefaultFileMode = 0x1B6; // 0666
@@ -25,7 +25,10 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
     private protected abstract int Open(string path, int flags, uint mode);
 
     /// <summary>Opens a subdirectory relative to an open directory.</summary>
-    private protected abstract int OpenAt(int directory, byte* name, int flags);
+    /// <param name="directory">The open directory.</param>
+    /// <param name="name">The name, null-terminated.</param>
+    /// <param name="flags">The flags for <c>openat</c>.</param>
+    private protected abstract int OpenAt(int directory, ReadOnlySpan<byte> name, int flags);
 
     /// <param name="stat">The result.</param>
     /// <param name="path">The path, or <see langword="null"/> to use <paramref name="handle"/>.</param>
@@ -82,12 +85,9 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         for (var size = 1024; ; size *= 2)
         {
             var buffer = new byte[size];
-            fixed (byte* pointer = buffer)
+            if (Libc.GetCurrentDirectory(buffer, (nuint)size) != 0)
             {
-                if (Libc.GetCurrentDirectory(pointer, (nuint)size) != null)
-                {
-                    return Marshal.PtrToStringUTF8((nint)pointer)!;
-                }
+                return Encoding.UTF8.GetString(buffer, 0, Array.IndexOf(buffer, (byte)0));
             }
 
             var error = Marshal.GetLastPInvokeError();
@@ -109,19 +109,16 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         for (var size = 1024; ; size *= 2)
         {
             var buffer = new byte[size];
-            fixed (byte* pointer = buffer)
+            var length = Libc.ReadLink(path, buffer, (nuint)size);
+            if (length < 0)
             {
-                var length = Libc.ReadLink(path, pointer, (nuint)size);
-                if (length < 0)
-                {
-                    return null;
-                }
+                return null;
+            }
 
-                // Nothing tells whether it was truncated.
-                if (length < size)
-                {
-                    return Encoding.UTF8.GetString(buffer, 0, (int)length);
-                }
+            // Nothing tells whether it was truncated.
+            if (length < size)
+            {
+                return Encoding.UTF8.GetString(buffer, 0, (int)length);
             }
         }
     }
@@ -138,7 +135,7 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
             throw NotSupported(path, "changing the creation time");
         }
 
-        var times = stackalloc long[4];
+        Span<long> times = stackalloc long[4];
         (times[0], times[1]) = accessed is { } a ? UnixStat.FromTime(a) : (0, _constants.KeepTime);
         (times[2], times[3]) = modified is { } m ? UnixStat.FromTime(m) : (0, _constants.KeepTime);
         if (Libc.SetTimes(_constants.CurrentDirectory, path, times, 0) != 0)
@@ -449,7 +446,7 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
 
     private static void CopyMetadata(UnixStat source, UnixFile destination)
     {
-        var times = stackalloc long[4];
+        Span<long> times = stackalloc long[4];
         (times[0], times[1]) = UnixStat.FromTime(source.Accessed);
         (times[2], times[3]) = UnixStat.FromTime(source.Modified);
 
@@ -528,9 +525,8 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         {
             if (!entry.IsDotOrDotDot)
             {
-                var name = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(entry.Name);
-                var terminated = new byte[name.Length + 1];
-                name.CopyTo(terminated);
+                var terminated = new byte[entry.Name.Length + 1];
+                entry.Name.CopyTo(terminated);
                 children.Add((terminated, entry.Type is RawDirectoryEntry.Directory or RawDirectoryEntry.Unknown));
             }
         }
@@ -538,32 +534,29 @@ public abstract unsafe class UnixFileSystem : OsFileSystem
         foreach (var (name, mayBeDirectory) in children)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            fixed (byte* pointer = name)
+            var childPath = UnixPath.Combine(path, Encoding.UTF8.GetString(name.AsSpan(..^1)));
+            var removeFlags = 0;
+            if (mayBeDirectory)
             {
-                var childPath = UnixPath.Combine(path, Marshal.PtrToStringUTF8((nint)pointer)!);
-                var removeFlags = 0;
-                if (mayBeDirectory)
+                var child = OpenAt(
+                    fd,
+                    name,
+                    UnixConstants.ReadOnly | _constants.Directory | _constants.NoFollow | _constants.CloseOnExec);
+                if (child != -1)
                 {
-                    var child = OpenAt(
-                        fd,
-                        pointer,
-                        UnixConstants.ReadOnly | _constants.Directory | _constants.NoFollow | _constants.CloseOnExec);
-                    if (child != -1)
-                    {
-                        DeleteContent(child, childPath, cancellationToken);
-                        removeFlags = _constants.RemoveDirectory;
-                    }
-                    else if (Marshal.GetLastPInvokeError() is var error
-                        && error != Errno.ENOTDIR && error != Errno.ENOENT && error != _constants.ELOOP)
-                    {
-                        throw NativeError(error, childPath);
-                    }
+                    DeleteContent(child, childPath, cancellationToken);
+                    removeFlags = _constants.RemoveDirectory;
                 }
+                else if (Marshal.GetLastPInvokeError() is var error
+                    && error != Errno.ENOTDIR && error != Errno.ENOENT && error != _constants.ELOOP)
+                {
+                    throw NativeError(error, childPath);
+                }
+            }
 
-                if (Libc.UnlinkAt(fd, pointer, removeFlags) != 0 && Marshal.GetLastPInvokeError() != Errno.ENOENT)
-                {
-                    throw LastError(childPath);
-                }
+            if (Libc.UnlinkAt(fd, name, removeFlags) != 0 && Marshal.GetLastPInvokeError() != Errno.ENOENT)
+            {
+                throw LastError(childPath);
             }
         }
     }

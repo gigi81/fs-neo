@@ -8,7 +8,7 @@ namespace FileSystemNeo;
 /// <summary>The filesystem of Linux.</summary>
 /// <remarks>Requires a 64-bit process and a C library with <c>statx</c>: glibc 2.28 or a recent musl.</remarks>
 [SupportedOSPlatform("linux")]
-public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
+public sealed partial class LinuxFileSystem : UnixFileSystem
 {
     private const int CurrentDirectory = -100; // AT_FDCWD
     private const int ENOSYS = 38;
@@ -54,7 +54,7 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
 
     private protected override int Open(string path, int flags, uint mode) => Native.Open(path, flags, mode);
 
-    private protected override int OpenAt(int directory, byte* name, int flags) => Native.OpenAt(directory, name, flags, 0);
+    private protected override int OpenAt(int directory, ReadOnlySpan<byte> name, int flags) => Native.OpenAt(directory, name, flags, 0);
 
     private protected override bool TryStat(out UnixStat stat, string? path, DescriptorHandle? handle, bool followLinks)
     {
@@ -66,9 +66,9 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
 
         StatBuffer buffer;
         var result = path is null
-            ? Native.StatHandle(handle!, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_BTIME, &buffer)
+            ? Native.StatHandle(handle!, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_BTIME, out buffer)
             : Native.StatPath(
-                CurrentDirectory, path, followLinks ? 0 : AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &buffer);
+                CurrentDirectory, path, followLinks ? 0 : AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, out buffer);
         stat = result != 0
             ? default
             : new UnixStat(
@@ -95,7 +95,7 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
         const uint SMB2 = 0xFE534D42;
         const uint CIFS = 0xFF534D42;
 
-        var buffer = stackalloc long[32]; // More than enough for a struct statfs, which starts with the type.
+        Span<long> buffer = stackalloc long[32]; // More than enough for a struct statfs, which starts with the type.
         return canRead || Native.StatFileSystem(handle, buffer) != 0 || (uint)buffer[0] is not (NFS or SMB or SMB2 or CIFS);
     }
 
@@ -124,7 +124,7 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 long sourceOffset = offset, destinationOffset = offset;
-                var count = Native.CopyRange(source, &sourceOffset, destination, &destinationOffset, ChunkSize, 0);
+                var count = Native.CopyRange(source, ref sourceOffset, destination, ref destinationOffset, ChunkSize, 0);
                 if (count > 0)
                 {
                     offset += count;
@@ -144,10 +144,10 @@ public sealed unsafe partial class LinuxFileSystem : UnixFileSystem
 
     private protected override nint OpenDirectoryStream(int fd) => Native.OpenDirectoryStream(fd);
 
-    private protected override bool TryReadDirectory(DirectoryHandle directory, out RawDirectoryEntry entry)
+    private protected override unsafe bool TryReadDirectory(DirectoryHandle directory, out RawDirectoryEntry entry)
     {
         var raw = Native.ReadDirectory(directory);
-        entry = raw == null ? default : new RawDirectoryEntry(raw->Name, raw->Type);
+        entry = raw == null ? default : new RawDirectoryEntry(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(&raw->Name), raw->Type);
         return raw != null;
     }
 
