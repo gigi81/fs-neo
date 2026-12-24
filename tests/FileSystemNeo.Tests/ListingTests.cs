@@ -1,4 +1,5 @@
 using FileSystemNeo.Abstractions;
+using FileSystemNeo.Entries;
 
 namespace FileSystemNeo.Tests;
 
@@ -45,6 +46,28 @@ public class ListingTests(FileSystemKind kind) : FileSystemTest(kind)
     {
         (await Temp.GetFiles(Recursive).CountAsync()).Should().Be(6);
         (await Temp.GetDirectories(Recursive).Select(d => d.Name).ToListAsync()).Should().BeEquivalentTo("dir", "sub");
+    }
+
+    [Test]
+    public async Task A_walk_can_stop_and_continue_without_losing_entries()
+    {
+        using var walker = new DirectoryWalker(FileSystem, Temp.Path, Recursive);
+        var names = new List<string>();
+        while (true)
+        {
+            // A deadline that has already passed.
+            walker.TryRead(out _, default, deadline: 0).Should().BeFalse();
+            if (!walker.TryRead(out var entry, default))
+            {
+                break;
+            }
+
+            walker.IsFinished.Should().BeFalse();
+            names.Add(FileSystem.GetName(entry.Path));
+        }
+
+        walker.IsFinished.Should().BeTrue();
+        names.Should().BeEquivalentTo("a.txt", "b.TXT", "noext", "dir", "c.txt", "sub", "d.txt", "e.md");
     }
 
     [Test]

@@ -49,6 +49,7 @@ jobs:
         uses: codecov/codecov-action@v7
         with:
           files: TestResults/*.cobertura.xml
+          disable_search: true # Otherwise it also takes tests/coverage.config for a report.
           flags: ${{ runner.os }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false

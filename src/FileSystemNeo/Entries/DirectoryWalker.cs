@@ -22,14 +22,34 @@ internal sealed class DirectoryWalker : IDisposable
         _pending = new Stack<WalkedDirectory>([new WalkedDirectory(fileSystem, path, null)]);
     }
 
+    /// <summary>Whether there is nothing left to list.</summary>
+    public bool IsFinished { get; private set; }
+
     /// <summary>Gets the next entry that matches the pattern, blocking the caller.</summary>
-    public bool TryRead(out WalkedEntry entry, CancellationToken cancellationToken)
+    /// <param name="entry">The entry.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <param name="deadline">
+    /// When to stop looking, as a value of <see cref="Environment.TickCount64"/>. The next call continues from there.
+    /// </param>
+    /// <returns><see langword="false"/> if there are no more entries, or none was found in time.</returns>
+    public bool TryRead(out WalkedEntry entry, CancellationToken cancellationToken, long deadline = long.MaxValue)
     {
+        entry = default;
         while (_reader is not null || TryOpenNext(cancellationToken))
         {
-            while (_reader!.TryRead(out var listed))
+            while (true)
             {
+                // Before reading, so that nothing is lost.
                 cancellationToken.ThrowIfCancellationRequested();
+                if (Environment.TickCount64 >= deadline)
+                {
+                    return false;
+                }
+
+                if (!_reader!.TryRead(out var listed))
+                {
+                    break;
+                }
 
                 // Names coming from the OS are not validated: they may be unusual, but they are what is there.
                 var path = _fileSystem.Combine(_current!.Path, listed.Name);
@@ -50,7 +70,7 @@ internal sealed class DirectoryWalker : IDisposable
             _reader = null;
         }
 
-        entry = default;
+        IsFinished = true;
         return false;
     }
 

@@ -1,0 +1,124 @@
+# FileSystemNeo
+
+[![Build](https://github.com/gigi81/fs-neo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gigi81/fs-neo/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/gigi81/fs-neo)](LICENSE.md)
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)
+
+An async-first filesystem library for .NET. It calls the APIs of Windows, Linux and macOS directly instead of going through
+`System.IO.File` and friends, and hides them behind interfaces, so that the same code can work on the disk, in memory, or on the
+disk without ever changing it.
+
+> **Status:** early development. The API may still change, and there are no packages on NuGet yet.
+
+## Getting started
+
+Until there are packages, reference `src/FileSystemNeo/FileSystemNeo.csproj` from your project. Building the repository takes the
+SDK of .NET 11; the library itself targets .NET 10.
+
+```csharp
+using FileSystemNeo;
+using FileSystemNeo.Abstractions;
+
+IFileSystem fileSystem = NativeFileSystem.Current;
+
+// These are only references to a path: nothing is touched until a method is awaited.
+IDirectory notes = fileSystem.DirectoryFromPath("notes");
+IFile file = notes.File("2026/today.txt");
+
+await file.Parent!.Create();
+await file.WriteAllText("Hello");
+Console.WriteLine(await file.ReadAllText());
+
+await file.CopyTo(notes.File("copy.txt"), overwrite: true);
+Console.WriteLine((await file.GetInfo()).LastModified);
+```
+
+### Listing
+
+```csharp
+var options = new ListOptions { Pattern = "*.txt", Recursive = true };
+await foreach (var (entry, info) in notes.GetEntriesWithInfo(options))
+{
+    Console.WriteLine($"{notes.GetRelativePath(entry)}: {info.Size} bytes");
+}
+```
+
+### Streams and random access
+
+```csharp
+await using (Stream stream = await file.OpenAppend())
+{
+    await stream.WriteAsync("More"u8.ToArray());
+}
+
+// Can be used by many operations at the same time.
+await using IRandomAccessFile random = await file.OpenRandomAccess();
+var buffer = new byte[4];
+int count = await random.Read(buffer, offset: 5);
+```
+
+`IFile.Open` takes a `FileOpenOptions` for everything else: modes, sharing, a buffer, reserving space, permissions of new files.
+
+### Errors
+
+Whatever the OS, a failure is a `FileSystemException` whose `Error` tells the reason.
+
+```csharp
+try
+{
+    await notes.File("missing.txt").ReadAllBytes();
+}
+catch (FileSystemException e) when (e.Error == FileSystemError.NotFound)
+{
+    Console.WriteLine($"Not there: {e.Path}");
+}
+```
+
+## Filesystems
+
+| | Reads from | Writes to | Good for |
+|---|---|---|---|
+| `NativeFileSystem.Current` | the disk | the disk | everyday use |
+| `new InMemoryFileSystem()` | memory | memory | tests |
+| `new OverlayFileSystem()` | the disk | memory | dry runs, and tests on real files |
+
+An overlay can be put on top of any of these, another overlay included. Write your code against `IFileSystem`, `IDirectory` and
+`IFile`, from the `FileSystemNeo.Abstractions` project, and it works on all of them.
+
+## How it behaves
+
+The behavior follows the one of .NET: for example, `OpenWrite` keeps the content of an existing file, and deleting a file that does
+not exist does nothing. Some things to know:
+
+- **Asynchronous I/O:** on Windows, reads and writes use overlapped I/O and block no thread. Everything else, and all of it on Linux and
+  macOS, runs on the thread pool, as those systems have no good alternative.
+- **`ValueTask`s must be awaited only once**, as always. The objects behind them are used again.
+- **Streams have no buffer** unless `FileOpenOptions.BufferSize` asks for one.
+- **Locks are advisory on Linux and macOS:** .NET programs respect them, most others do not.
+- **The creation time cannot be changed on Linux.**
+- **The filesystems in memory store permissions but do not enforce them**, and the changes of an overlay cannot be written to the disk.
+
+## Performance
+
+Reading and writing takes about as long as with the asynchronous API of .NET, and most reads and writes allocate nothing. Small
+operations, such as checking whether a file exists, take a few microseconds longer than the synchronous methods of .NET. The numbers,
+how they were measured and their limits are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Building
+
+```bash
+dotnet build
+dotnet test
+dotnet run -c Release --project benchmarks/FileSystemNeo.Benchmarks -- --filter "*"
+```
+
+| Folder | Content |
+|---|---|
+| `src/FileSystemNeo.Abstractions` | the interfaces, and helpers that work on any implementation |
+| `src/FileSystemNeo` | the implementations |
+| `tests/FileSystemNeo.Tests` | the tests, which run on Linux, Windows and macOS in CI |
+| `benchmarks/FileSystemNeo.Benchmarks` | the comparison with `System.IO` ([BenchmarkDotNet](https://benchmarkdotnet.org/)) |
+
+## License
+
+[MIT](LICENSE.md)
