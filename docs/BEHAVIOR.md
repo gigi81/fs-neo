@@ -199,7 +199,9 @@ all it contains.
 New directories get the time of the last change and, on the same filesystem, the permissions and attributes. While they are being filled only their owner may
 have more access than in the original. The directories that already existed keep their own.
 
-With `Progress` the source is searched twice, the first time to know the totals. What is skipped counts as done.
+`Progress` tells the bytes and files copied so far, and what is skipped counts as done. The totals and `Fraction` are `null`, because knowing them
+means searching the whole source before copying anything, which takes a while with many files. Set `MeasureFirst = true` if you want them. `Filter` is then
+called twice for each entry. The totals of a single file are always known, as it only takes to look at its size.
 
 ## Moving a directory
 
@@ -213,7 +215,8 @@ with many small ones. Then that is renamed, and at last the source is deleted. T
 | while copying, or it is cancelled | is untouched | is not there |
 | while deleting the source | a part is still there | is complete |
 
-The second case is typically a file that is open on Windows, or a directory that you are not allowed to change. `MoveOptions.AllowCopy` works as for files.
+The second case is typically a file that is open on Windows, or a directory that you are not allowed to change. `MoveOptions.AllowCopy` works as for files, and `MeasureFirst` as for [copying](#copying-a-directory). A rename never
+measures nor reports anything.
 
 - The destination must not exist, not even as an empty directory, and its parent must. A directory is never replaced nor merged: use `CopyTo` for that.
 - Moving it inside itself is `InsideItself`, and moving it to itself is `AlreadyExists`.

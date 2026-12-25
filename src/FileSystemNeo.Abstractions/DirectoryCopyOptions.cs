@@ -18,7 +18,7 @@ public sealed record DirectoryCopyOptions
     /// Tells whether to copy an entry of the source, or <see langword="null"/> to copy everything. What is inside a directory that
     /// is left out is left out too.
     /// </summary>
-    /// <remarks>With <see cref="Progress"/> it is called twice for each entry, and must give the same answer.</remarks>
+    /// <remarks>With <see cref="MeasureFirst"/> it is called twice for each entry, and must give the same answer.</remarks>
     public Func<IFileSystemEntry, bool>? Filter { get; init; }
 
     /// <summary>
@@ -35,8 +35,13 @@ public sealed record DirectoryCopyOptions
     /// Who to tell about the progress, or <see langword="null"/>. It is called from any thread, by the operation itself: whatever
     /// takes long in there slows down the copy, and an exception stops it. <see cref="Progress{T}"/> has neither problem.
     /// </summary>
-    /// <remarks>To know the totals, the source is searched once more before copying anything.</remarks>
     public IProgress<CopyProgress>? Progress { get; init; }
+
+    /// <summary>
+    /// Whether to search the whole source before copying anything, so that <see cref="Progress"/> can tell the totals and
+    /// <see cref="CopyProgress.Fraction"/>. That takes a while when there are many files. Without <see cref="Progress"/> it does nothing.
+    /// </summary>
+    public bool MeasureFirst { get; init; }
 
     /// <summary>Checks that the options make sense. To be called by whoever implements <see cref="IDirectory"/>.</summary>
     /// <exception cref="ArgumentException">They do not.</exception>

@@ -238,7 +238,7 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
         var temporary = parent.SubDirectory(BaseFileSystem.CreateTemporaryName());
         try
         {
-            var copy = new DirectoryCopyOptions { Progress = options.Progress };
+            var copy = new DirectoryCopyOptions { Progress = options.Progress, MeasureFirst = options.MeasureFirst };
             await new TreeCopier(this, temporary, copy, flush: true, cancellationToken).Copy().ConfigureAwait(false);
             await temporary.MoveTo(destination, new MoveOptions { AllowCopy = false }, cancellationToken).ConfigureAwait(false);
         }

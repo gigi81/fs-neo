@@ -49,8 +49,8 @@ internal sealed class TreeCopier(
 
         if (options.Progress is not null)
         {
-            var (bytes, files) = await Measure(source, info).ConfigureAwait(false);
-            _progress = new TreeProgress(options.Progress, bytes, files);
+            _progress = new TreeProgress(
+                options.Progress, options.MeasureFirst ? await Measure(source, info).ConfigureAwait(false) : null);
         }
 
         _fileOptions = new FileCopyOptions { IfExists = options.IfExists, Progress = _progress };

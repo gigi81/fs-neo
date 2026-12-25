@@ -19,4 +19,11 @@ public sealed record MoveOptions
     /// <see cref="Progress{T}"/> has neither problem.
     /// </summary>
     public IProgress<CopyProgress>? Progress { get; init; }
+
+    /// <summary>
+    /// Whether to search the whole directory before copying anything, so that <see cref="Progress"/> can tell the totals and
+    /// <see cref="CopyProgress.Fraction"/>. That takes a while when there are many files. It does nothing without
+    /// <see cref="Progress"/>, when renaming is enough, and for files, whose size is always known.
+    /// </summary>
+    public bool MeasureFirst { get; init; }
 }

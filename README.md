@@ -61,6 +61,7 @@ await notes.CopyTo(fileSystem.DirectoryFromPath("backup"), new DirectoryCopyOpti
     IfExists = ExistingFileAction.OverwriteOlder,
     Filter = entry => entry.Name != ".git",
     Progress = new Progress<CopyProgress>(p => Console.WriteLine($"{p.Fraction:P0} {p.Entry.Name}")),
+    MeasureFirst = true, // Only needed for the percentage: it searches the whole directory before copying.
 });
 
 await notes.MoveTo(fileSystem.DirectoryFromPath("/mnt/other-disk/notes"));

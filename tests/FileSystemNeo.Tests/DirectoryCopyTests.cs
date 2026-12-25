@@ -72,11 +72,44 @@ public class DirectoryCopyTests(FileSystemKind kind) : FileSystemTest(kind)
     }
 
     [Test]
-    public async Task CopyTo_reports_the_progress()
+    public async Task CopyTo_only_measures_if_asked()
     {
         await CreateTree();
         var log = new ProgressLog();
-        await Tree.CopyTo(Copy, new() { Progress = log });
+        var asked = new List<string>();
+        await Tree.CopyTo(Copy, new()
+        {
+            Progress = log,
+            Filter = entry =>
+            {
+                asked.Add(entry.Name);
+                return true;
+            },
+        });
+        asked.Should().OnlyHaveUniqueItems().And.HaveCount(4);
+        log.Reports.Should().OnlyContain(r => r.TotalBytes == null && r.TotalFiles == null && r.Fraction == null);
+        (log.Reports[^1].BytesCopied, log.Reports[^1].FilesCopied).Should().Be((7, 2));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Moves_that_copy_only_measure_if_asked(bool measure)
+    {
+        await CreateTree();
+        var log = new ProgressLog();
+        await Tree.MoveTo(new InMemoryFileSystem().Root.SubDirectory("moved"), new MoveOptions { Progress = log, MeasureFirst = measure });
+        log.Reports[^1].FilesCopied.Should().Be(2);
+        log.Reports[^1].TotalFiles.Should().Be(measure ? 2 : null);
+        log.Reports[^1].Fraction.Should().Be(measure ? 1 : null);
+    }
+
+    [Test]
+    public async Task CopyTo_can_report_the_totals()
+    {
+        await CreateTree();
+        var log = new ProgressLog();
+        await Tree.CopyTo(Copy, new() { Progress = log, MeasureFirst = true });
         var last = log.Reports[^1];
         (last.BytesCopied, last.TotalBytes, last.FilesCopied, last.TotalFiles).Should().Be((7, 7, 2, 2));
         log.Reports.Should().OnlyContain(report => report.TotalBytes == 7 && report.TotalFiles == 2);
@@ -88,7 +121,7 @@ public class DirectoryCopyTests(FileSystemKind kind) : FileSystemTest(kind)
     {
         await CreateTree();
         var log = new ProgressLog();
-        await Tree.CopyTo(Copy, new() { Filter = entry => entry.Name != "a", Progress = log });
+        await Tree.CopyTo(Copy, new() { Filter = entry => entry.Name != "a", Progress = log, MeasureFirst = true });
         (await List(Copy)).Should().Equal("top.txt");
         log.Reports[^1].TotalBytes.Should().Be(3);
     }
@@ -160,7 +193,7 @@ public class DirectoryCopyTests(FileSystemKind kind) : FileSystemTest(kind)
     {
         await CreateTree();
         await Tree.SubDirectory("a/loop").CreateSymbolicLink(target);
-        var options = new DirectoryCopyOptions { Links = LinkCopyMode.Follow, Progress = new ProgressLog() };
+        var options = new DirectoryCopyOptions { Links = LinkCopyMode.Follow, Progress = new ProgressLog(), MeasureFirst = true };
         await ShouldFail(() => Tree.CopyTo(Copy, options), FileSystemError.InsideItself);
         await Tree.CopyTo(Temp.SubDirectory("rest"), options with { OnError = (_, _) => true });
         (await List(Temp.SubDirectory("rest"))).Should().HaveCount(4);
