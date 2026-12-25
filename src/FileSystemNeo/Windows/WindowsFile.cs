@@ -42,6 +42,14 @@ internal sealed partial class WindowsFile : NativeFile
         }
     }
 
+    public override void FlushToDisk()
+    {
+        if (Kernel32.FlushFileBuffers(_handle) == 0)
+        {
+            throw Error(Marshal.GetLastPInvokeError());
+        }
+    }
+
     public override unsafe int Read(Span<byte> buffer, long offset)
     {
         fixed (byte* pointer = buffer)

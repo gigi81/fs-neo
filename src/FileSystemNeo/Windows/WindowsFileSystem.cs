@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using FileSystemNeo.Abstractions;
@@ -394,24 +395,48 @@ public sealed class WindowsFileSystem : OsFileSystem
         }
     }
 
-    internal override void CopyFile(string source, string destination, bool overwrite, CancellationToken cancellationToken)
+    internal override void CopyFile(
+        string source, string destination, bool overwrite, bool flush, Action<long>? progress, CancellationToken cancellationToken)
     {
+        ExceptionDispatchInfo? failure = null;
+        Kernel32.CopyProgressRoutine? routine = progress is null ? null : (_, transferred, _, _, _, _, _, _, _) =>
+        {
+            try
+            {
+                progress(transferred);
+                return Kernel32.PROGRESS_CONTINUE;
+            }
+            catch (Exception e)
+            {
+                // It must not go through the code of the OS.
+                failure = ExceptionDispatchInfo.Capture(e);
+                return Kernel32.PROGRESS_CANCEL;
+            }
+        };
+
         // Pinned because the OS keeps reading it during the copy.
         var cancel = GC.AllocateArray<int>(1, pinned: true);
         using var registration = cancellationToken.UnsafeRegister(static state => Volatile.Write(ref ((int[])state!)[0], 1), cancel);
         var succeeded = Kernel32.CopyFile(
             WindowsPath.ToNative(source),
             WindowsPath.ToNative(destination),
-            0,
+            routine is null ? 0 : Marshal.GetFunctionPointerForDelegate(routine),
             0,
             Marshal.UnsafeAddrOfPinnedArrayElement(cancel, 0),
             overwrite ? 0 : Kernel32.COPY_FILE_FAIL_IF_EXISTS);
+        var error = Marshal.GetLastPInvokeError();
+        GC.KeepAlive(routine);
+        failure?.Throw();
         if (succeeded != 0)
         {
+            if (flush)
+            {
+                FlushFile(destination);
+            }
+
             return;
         }
 
-        var error = Marshal.GetLastPInvokeError();
         if (error == Win32Error.RequestAborted)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -420,11 +445,36 @@ public sealed class WindowsFileSystem : OsFileSystem
         throw TwoPathsError(error, source, destination);
     }
 
-    internal override void Move(
-        string source, string destination, bool isDirectory, bool overwrite, CancellationToken cancellationToken)
+    /// <summary>Waits until a file that was just copied is on the disk.</summary>
+    private void FlushFile(string path)
     {
-        // The OS is able to copy files, but not directories, to another volume.
-        var flags = (isDirectory ? 0 : Kernel32.MOVEFILE_COPY_ALLOWED) | (overwrite ? Kernel32.MOVEFILE_REPLACE_EXISTING : 0);
+        // Flushing takes the permission to write.
+        var readOnly = Stat(path, followLinks: true)?.Attributes is { } attributes
+            && attributes.HasFlag(FileSystemAttributes.ReadOnly) ? attributes : (FileSystemAttributes?)null;
+        if (readOnly is not null)
+        {
+            SetAttributes(path, readOnly.Value & ~FileSystemAttributes.ReadOnly);
+        }
+
+        using (var handle = new WindowsHandle(Kernel32.CreateFile(
+            WindowsPath.ToNative(path), Kernel32.GENERIC_WRITE, Kernel32.SHARE_ALL, 0, Kernel32.OPEN_EXISTING, 0, 0)))
+        {
+            if (handle.IsInvalid || Kernel32.FlushFileBuffers(handle) == 0)
+            {
+                throw LastError(path);
+            }
+        }
+
+        if (readOnly is not null)
+        {
+            SetAttributes(path, readOnly.Value);
+        }
+    }
+
+    internal override void Move(string source, string destination, bool isDirectory, bool overwrite)
+    {
+        // The OS could copy files to another volume, but not without showing incomplete ones.
+        var flags = overwrite ? Kernel32.MOVEFILE_REPLACE_EXISTING : 0;
         if (Kernel32.MoveFile(WindowsPath.ToNative(source), WindowsPath.ToNative(destination), flags) == 0)
         {
             var error = Marshal.GetLastPInvokeError();

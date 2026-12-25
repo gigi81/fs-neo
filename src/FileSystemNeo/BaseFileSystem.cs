@@ -185,11 +185,22 @@ public abstract class BaseFileSystem : IFileSystem
 
     internal abstract void DeleteFile(string path);
 
-    internal abstract void CopyFile(string source, string destination, bool overwrite, CancellationToken cancellationToken);
+    /// <param name="source">The path of the source, which can be a link to it.</param>
+    /// <param name="destination">The path of the destination.</param>
+    /// <param name="overwrite">Whether to write over an existing file.</param>
+    /// <param name="flush">Whether to wait until the content is on the disk.</param>
+    /// <param name="progress">Called now and then, if at all, with the number of bytes copied so far.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    internal abstract void CopyFile(
+        string source, string destination, bool overwrite, bool flush, Action<long>? progress, CancellationToken cancellationToken);
 
-    /// <summary>Renames anything, or copies and deletes a file when the destination is on another volume.</summary>
-    internal abstract void Move(
-        string source, string destination, bool isDirectory, bool overwrite, CancellationToken cancellationToken);
+    /// <summary>Renames anything, or fails with <see cref="FileSystemError.DifferentVolume"/>.</summary>
+    internal abstract void Move(string source, string destination, bool isDirectory, bool overwrite);
+
+    /// <summary>Tries to wait until the names in a directory are on the disk.</summary>
+    internal virtual void FlushDirectory(string path)
+    {
+    }
 
     internal abstract DirectoryReader OpenDirectory(string path);
 
@@ -321,6 +332,47 @@ public abstract class BaseFileSystem : IFileSystem
     private bool HasHiddenName(string path) => GetName(path).StartsWith('.');
 
     internal bool IsDirectory(string path) => Stat(path, followLinks: true)?.Kind == EntryKind.Directory;
+
+    /// <summary>Whether a path, that may not exist, is a directory or is inside it. Sees through links.</summary>
+    internal bool Contains(string directory, string path)
+    {
+        var id = Stat(directory, followLinks: true)?.Id;
+        for (string? current = path; current is not null; current = GetParentPath(current))
+        {
+            if (current == directory || (id is not null && Stat(current, followLinks: true)?.Id == id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Deletes a file that was copied elsewhere, even if the OS protects it from changes.</summary>
+    internal void DeleteMovedFile(string path)
+    {
+        try
+        {
+            DeleteFile(path);
+        }
+        catch (FileSystemException e) when (e.Error == FileSystemError.AccessDenied
+            && Stat(path, followLinks: false) is { Kind: EntryKind.File } stat
+            && stat.Attributes.HasFlag(FileSystemAttributes.ReadOnly))
+        {
+            // Only on Windows, which is happy to rename it.
+            SetAttributes(path, stat.Attributes & ~FileSystemAttributes.ReadOnly);
+            DeleteFile(path);
+        }
+    }
+
+    /// <summary>The name of something that is not finished yet, short enough for any filesystem.</summary>
+    internal static string CreateTemporaryName() => $".{Guid.NewGuid():N}.tmp";
+
+    internal static FileSystemException InsideItself(string path) =>
+        new(FileSystemError.InsideItself, $"The destination is inside the directory itself: '{path}'.", path);
+
+    internal static FileSystemException DifferentVolume(string path) =>
+        new(FileSystemError.DifferentVolume, $"The destination is on a different volume or filesystem: '{path}'.", path);
 
     internal static FileSystemException NotFound(string path) =>
         new(FileSystemError.NotFound, $"The file or directory does not exist: '{path}'.", path);

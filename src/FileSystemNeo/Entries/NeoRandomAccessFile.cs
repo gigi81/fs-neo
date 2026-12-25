@@ -49,6 +49,12 @@ internal sealed class NeoRandomAccessFile(BaseFileSystem fileSystem, NativeFile 
         return buffer.IsEmpty ? ValueTask.CompletedTask : file.WriteAsync(buffer, offset, cancellationToken);
     }
 
+    public Task Flush(CancellationToken cancellationToken = default)
+    {
+        EnsureWritable();
+        return fileSystem.Run(file.FlushToDisk, cancellationToken);
+    }
+
     public ValueTask DisposeAsync() => Interlocked.Exchange(ref _disposed, true) ? ValueTask.CompletedTask : file.DisposeAsync();
 
     private void EnsureOpen() => ObjectDisposedException.ThrowIf(_disposed, this);

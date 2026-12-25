@@ -54,8 +54,10 @@ public class InMemoryTests
         (await other.FileFromPath("/copy").Size()).Should().Be(7);
         (await other.FileFromPath("/moved").Size()).Should().Be(7);
         await other.Root.SubDirectory("dir").Create();
-        other.Root.SubDirectory("dir").Invoking(d => { _ = d.MoveTo(new InMemoryFileSystem().Root.SubDirectory("dir")); })
-            .Should().Throw<NotSupportedException>();
+        var third = new InMemoryFileSystem().Root;
+        await other.Root.SubDirectory("dir").MoveTo(third.SubDirectory("dir"));
+        (await third.SubDirectory("dir").Exists()).Should().BeTrue();
+        (await other.Root.SubDirectory("dir").Exists()).Should().BeFalse();
     }
 
     [Test]

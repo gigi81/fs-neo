@@ -39,6 +39,9 @@ public enum FileSystemError
     /// <summary>The source and destination are on different volumes.</summary>
     DifferentVolume,
 
+    /// <summary>The destination is inside the directory to move or copy.</summary>
+    InsideItself,
+
     /// <summary>The filesystem does not support the operation.</summary>
     NotSupported,
 }

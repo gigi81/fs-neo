@@ -53,7 +53,12 @@ public abstract class UnixFileSystem : OsFileSystem
     /// <summary>Has the OS copy as much as it can of the content of a file, from the beginning, to an empty one.</summary>
     /// <returns>How many bytes were copied. Can be less than there are, even zero, for any reason.</returns>
     private protected virtual long CopyInsideOS(
-        DescriptorHandle source, DescriptorHandle destination, CancellationToken cancellationToken) => 0;
+        DescriptorHandle source, DescriptorHandle destination, Action<long>? progress, CancellationToken cancellationToken) => 0;
+
+    /// <summary>Waits until a file is on the disk.</summary>
+    internal virtual int Synchronize(DescriptorHandle handle) => Libc.Synchronize(handle);
+
+    internal bool IsNotSupported(int error) => error == _constants.ENOTSUP || error == _constants.ENOSYS;
 
     /// <summary>Whether a shared lock is harmless on the filesystem of an open file.</summary>
     private protected virtual bool CanLockShared(DescriptorHandle handle, bool canRead) => true;
@@ -224,7 +229,8 @@ public abstract class UnixFileSystem : OsFileSystem
         }
     }
 
-    internal override void CopyFile(string source, string destination, bool overwrite, CancellationToken cancellationToken)
+    internal override void CopyFile(
+        string source, string destination, bool overwrite, bool flush, Action<long>? progress, CancellationToken cancellationToken)
     {
         using var input = OpenFile(source, UnixConstants.ReadOnly, 0, exclusive: false, out var sourceStat);
 
@@ -267,10 +273,15 @@ public abstract class UnixFileSystem : OsFileSystem
                     output.SetLength(0);
                 }
 
-                CopyContent(input, output, cancellationToken);
+                CopyContent(input, output, progress, cancellationToken);
                 if (output.CanSeek)
                 {
                     CopyMetadata(sourceStat, output);
+                }
+
+                if (flush)
+                {
+                    output.FlushToDisk();
                 }
             }
         }
@@ -281,8 +292,7 @@ public abstract class UnixFileSystem : OsFileSystem
         }
     }
 
-    internal override void Move(
-        string source, string destination, bool isDirectory, bool overwrite, CancellationToken cancellationToken)
+    internal override void Move(string source, string destination, bool isDirectory, bool overwrite)
     {
         var error = overwrite
             ? Check(Libc.Rename(source, destination))
@@ -299,13 +309,6 @@ public abstract class UnixFileSystem : OsFileSystem
             return;
         }
 
-        if (error == Errno.EXDEV && !isDirectory && StatPath(source, followLinks: false)?.Kind == EntryKind.File)
-        {
-            CopyFile(source, destination, overwrite, cancellationToken);
-            DeleteFile(source);
-            return;
-        }
-
         if (error == _constants.ENOTEMPTY && !isDirectory)
         {
             // What Linux returns if the destination is a directory that contains the source.
@@ -313,6 +316,17 @@ public abstract class UnixFileSystem : OsFileSystem
         }
 
         throw NativeError(error, MapError(error) is FileSystemError.NotFound or FileSystemError.DifferentVolume ? source : destination);
+    }
+
+    internal override void FlushDirectory(string path)
+    {
+        var fd = Open(path, UnixConstants.ReadOnly | _constants.Directory | _constants.CloseOnExec, 0);
+        if (fd != -1)
+        {
+            // Not every filesystem allows it, and those that do not have no need for it or nothing better to offer.
+            using var handle = new DescriptorHandle(fd);
+            _ = Synchronize(handle);
+        }
     }
 
     internal override DirectoryReader OpenDirectory(string path)
@@ -455,10 +469,10 @@ public abstract class UnixFileSystem : OsFileSystem
         _ = Libc.SetTimes(destination.Handle, times);
     }
 
-    private void CopyContent(UnixFile input, UnixFile output, CancellationToken cancellationToken)
+    private void CopyContent(UnixFile input, UnixFile output, Action<long>? progress, CancellationToken cancellationToken)
     {
         // Whatever the reason why the OS stops, what is left (usually nothing) is copied here, or fails with the right error.
-        var offset = input.CanSeek && output.CanSeek ? CopyInsideOS(input.Handle, output.Handle, cancellationToken) : 0;
+        var offset = input.CanSeek && output.CanSeek ? CopyInsideOS(input.Handle, output.Handle, progress, cancellationToken) : 0;
         var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         try
         {
@@ -473,6 +487,7 @@ public abstract class UnixFileSystem : OsFileSystem
 
                 output.Write(buffer.AsSpan(0, count), offset);
                 offset += count;
+                progress?.Invoke(offset);
             }
         }
         finally

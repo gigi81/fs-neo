@@ -154,6 +154,13 @@ public sealed partial class MacFileSystem : UnixFileSystem
             : Native.ControlX64(handle, F_PREALLOCATE, ref argument);
     }
 
+    internal override int Synchronize(DescriptorHandle handle)
+    {
+        // Here fsync only reaches the memory of the disk. Not all filesystems support the other way.
+        const int F_FULLFSYNC = 51;
+        return Native.Control(handle, F_FULLFSYNC) == 0 ? 0 : base.Synchronize(handle);
+    }
+
     private protected override nint OpenDirectoryStream(int fd) =>
         IsArm64 ? Native.OpenDirectoryStream(fd) : Native.OpenDirectoryStreamX64(fd);
 

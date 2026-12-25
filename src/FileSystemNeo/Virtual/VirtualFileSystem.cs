@@ -181,7 +181,8 @@ public abstract class VirtualFileSystem : BaseFileSystem
         }
     }
 
-    internal override void CopyFile(string source, string destination, bool overwrite, CancellationToken cancellationToken)
+    internal override void CopyFile(
+        string source, string destination, bool overwrite, bool flush, Action<long>? progress, CancellationToken cancellationToken)
     {
         lock (_sync)
         {
@@ -219,8 +220,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
         }
     }
 
-    internal override void Move(
-        string source, string destination, bool isDirectory, bool overwrite, CancellationToken cancellationToken)
+    internal override void Move(string source, string destination, bool isDirectory, bool overwrite)
     {
         lock (_sync)
         {
@@ -243,8 +243,7 @@ public abstract class VirtualFileSystem : BaseFileSystem
             }
             else if (to.Directories.Any(directory => ReferenceEquals(directory.Node, node)))
             {
-                throw new FileSystemException(
-                    FileSystemError.Unknown, $"A directory cannot be moved inside itself: '{destination}'.", destination);
+                throw InsideItself(destination);
             }
 
             Attach(to);

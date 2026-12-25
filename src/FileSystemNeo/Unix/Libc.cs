@@ -26,6 +26,9 @@ internal static partial class Libc
     [LibraryImport(Library, EntryPoint = "pwrite", SetLastError = true)]
     public static partial nint PositionedWrite(SafeHandle fd, ReadOnlySpan<byte> buffer, nuint count, long offset);
 
+    [LibraryImport(Library, EntryPoint = "fsync", SetLastError = true)]
+    public static partial int Synchronize(SafeHandle fd);
+
     [LibraryImport(Library, EntryPoint = "ftruncate", SetLastError = true)]
     public static partial int Truncate(SafeHandle fd, long length);
 

@@ -12,6 +12,11 @@ namespace FileSystemNeo.Abstractions;
 /// <remarks>
 /// Text is read and written as UTF-8 unless another encoding is given, but the byte order mark of a file, if there is one,
 /// always wins when reading. Without an explicit encoding, no byte order mark is written.
+/// <para>
+/// The methods that write are <b>not atomic</b>, except those that say so in their name. The others discard the old content first and
+/// then write the new one: whoever reads the file in the meantime is refused or, if it is not a .NET program on Unix, sees a part of
+/// it, and a failure, a cancellation or a crash leaves it incomplete.
+/// </para>
 /// </remarks>
 public static class FileContentExtensions
 {
@@ -166,6 +171,97 @@ public static class FileContentExtensions
         }
 
         return file.AppendAllText(text.ToString(), encoding, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates a file or replaces an existing one, all at once: whatever happens, there is either the old content or the new one.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <param name="content">The new content.</param>
+    /// <param name="cancellationToken">Cancels the operation, which leaves the file as it was.</param>
+    /// <remarks>
+    /// <para>
+    /// The content is written to a temporary file in the same directory, flushed to the disk, and then moved over the file. This is
+    /// good for settings and state that must survive a crash, but much slower than
+    /// <see cref="WriteAllBytes(IFile, ReadOnlyMemory{byte}, CancellationToken)"/>.
+    /// </para>
+    /// <para>
+    /// The result is a new file: it keeps the permissions of the old one on Unix, but not its owner, attributes or creation time. If
+    /// the file is a symbolic link, the link is replaced and its target does not change. When many do it at the same time, the last one
+    /// wins. If the process is killed, the temporary file, whose name ends with <c>.tmp</c>, can be left behind.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="FileSystemException">
+    /// <see cref="FileSystemError.NotFound"/>: the directory does not exist. <see cref="FileSystemError.IsADirectory"/>: there is a
+    /// directory. <see cref="FileSystemError.InUse"/> or <see cref="FileSystemError.AccessDenied"/>: on Windows, also when somebody has the
+    /// file open.
+    /// </exception>
+    public static async Task WriteAllBytesAtomic(
+        this IFile file, ReadOnlyMemory<byte> content, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        UnixPermissions? permissions = null;
+        try
+        {
+            permissions = (await file.GetInfo(cancellationToken).ConfigureAwait(false)).Permissions;
+        }
+        catch (FileSystemException e) when (e.Error == FileSystemError.NotFound)
+        {
+        }
+
+        var temporary = file.Parent!.File($".{Guid.NewGuid():N}.tmp");
+        var options = new FileOpenOptions
+        {
+            Mode = FileOpenMode.CreateNew,
+            Access = FileOpenAccess.Write,
+            Sharing = FileSharing.None,
+
+            // Nobody must be able to read the new content if they could not read the old one.
+            CreatePermissions = permissions is null ? null : UnixPermissions.UserRead | UnixPermissions.UserWrite,
+        };
+        try
+        {
+            var output = await temporary.OpenRandomAccess(options, cancellationToken).ConfigureAwait(false);
+            await using (output.ConfigureAwait(false))
+            {
+                await output.Write(content, 0, cancellationToken).ConfigureAwait(false);
+                if (permissions is { } value)
+                {
+                    await temporary.SetPermissions(value, cancellationToken).ConfigureAwait(false);
+                }
+
+                await output.Flush(cancellationToken).ConfigureAwait(false);
+            }
+
+            await temporary.MoveTo(file, new MoveOptions { Overwrite = true, AllowCopy = false }, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                await temporary.Delete(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (FileSystemException)
+            {
+                // What matters is the first error.
+            }
+
+            throw;
+        }
+    }
+
+    /// <inheritdoc cref="WriteAllBytesAtomic"/>
+    /// <param name="file">The file.</param>
+    /// <param name="content">The new content.</param>
+    /// <param name="encoding">The encoding, or <see langword="null"/> for UTF-8 without a byte order mark.</param>
+    /// <param name="cancellationToken">Cancels the operation, which leaves the file as it was.</param>
+    public static Task WriteAllTextAtomic(
+        this IFile file, string? content, Encoding? encoding = null, CancellationToken cancellationToken = default)
+    {
+        encoding ??= DefaultEncoding;
+        byte[] bytes = [.. encoding.GetPreamble(), .. encoding.GetBytes(content ?? "")];
+        return file.WriteAllBytesAtomic(bytes, cancellationToken);
     }
 
     private static async Task<StreamReader> OpenReader(IFile file, Encoding? encoding, CancellationToken cancellationToken) =>
