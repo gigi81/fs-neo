@@ -44,8 +44,9 @@ internal static partial class Kernel32
     public const uint SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE = 2;
 
     public const uint MOVEFILE_REPLACE_EXISTING = 1;
-    public const uint MOVEFILE_COPY_ALLOWED = 2;
     public const uint COPY_FILE_FAIL_IF_EXISTS = 1;
+    public const uint PROGRESS_CONTINUE = 0;
+    public const uint PROGRESS_CANCEL = 1;
 
     public const int FindExInfoBasic = 1;
     public const int FindExSearchNameMatch = 0;
@@ -75,6 +76,9 @@ internal static partial class Kernel32
 
     [LibraryImport(Library, EntryPoint = "GetFileSizeEx", SetLastError = true)]
     public static partial int GetFileSize(SafeHandle file, out long size);
+
+    [LibraryImport(Library, EntryPoint = "FlushFileBuffers", SetLastError = true)]
+    public static partial int FlushFileBuffers(SafeHandle file);
 
     [LibraryImport(Library, EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     public static partial int SetFileInformation(SafeHandle file, int infoClass, in long info, uint size);
@@ -116,7 +120,7 @@ internal static partial class Kernel32
 
     /// <param name="source">The source.</param>
     /// <param name="destination">The destination.</param>
-    /// <param name="progress">A callback.</param>
+    /// <param name="progress">A <see cref="CopyProgressRoutine"/>, or zero.</param>
     /// <param name="data">What to pass to the callback.</param>
     /// <param name="cancel">Points to a <c>BOOL</c> that is read during the copy, so it must not move.</param>
     /// <param name="flags">The flags.</param>

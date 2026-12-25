@@ -28,6 +28,20 @@ internal sealed partial class UnixFile(
         }
     }
 
+    public override void FlushToDisk()
+    {
+        while (fileSystem.Synchronize(handle) != 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            if (error == Errno.EINVAL || fileSystem.IsNotSupported(error))
+            {
+                return; // There is no disk behind this file.
+            }
+
+            ThrowUnlessInterrupted();
+        }
+    }
+
     public override int Read(Span<byte> buffer, long offset)
     {
         while (true)

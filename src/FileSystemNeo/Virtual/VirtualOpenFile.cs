@@ -30,6 +30,10 @@ internal sealed class VirtualOpenFile(
         }
     }
 
+    public override void FlushToDisk()
+    {
+    }
+
     public override int Read(Span<byte> buffer, long offset)
     {
         lock (file.Gate)

@@ -15,7 +15,8 @@ public interface IFileSystemEntry
     /// <summary>Checks that the entry exists and is of the expected type (file or directory).</summary>
     /// <remarks>
     /// Returns <see langword="false"/> also when existence cannot be determined, for example because access to a parent
-    /// directory is denied. Symbolic links are followed, and those that lead nowhere are considered files.
+    /// directory is denied. Symbolic links are followed, and those that lead nowhere are considered files. The answer can be out of
+    /// date as soon as it is given.
     /// </remarks>
     ValueTask<bool> Exists(CancellationToken cancellationToken = default);
 
@@ -31,6 +32,11 @@ public interface IFileSystemEntry
     /// </param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <remarks>The filesystem may round the times to what it is able to store.</remarks>
+    /// <exception cref="FileSystemException">
+    /// <see cref="FileSystemError.NotFound"/>, <see cref="FileSystemError.IsADirectory"/> or
+    /// <see cref="FileSystemError.NotADirectory"/>: there is no such entry. <see cref="FileSystemError.NotSupported"/>:
+    /// <paramref name="created"/> was given on Linux.
+    /// </exception>
     Task SetTimes(
         DateTimeOffset? lastModified = null,
         DateTimeOffset? lastAccessed = null,
@@ -38,6 +44,13 @@ public interface IFileSystemEntry
         CancellationToken cancellationToken = default);
 
     /// <summary>Changes the permissions of the entry, following symbolic links. Not supported on Windows.</summary>
+    /// <remarks>They are set exactly as given: the settings of the process only restrict those of new files. Files that are already
+    /// open stay usable.</remarks>
+    /// <exception cref="FileSystemException">
+    /// <see cref="FileSystemError.NotFound"/>, <see cref="FileSystemError.IsADirectory"/> or
+    /// <see cref="FileSystemError.NotADirectory"/>: there is no such entry. <see cref="FileSystemError.NotSupported"/>: on Windows.
+    /// <see cref="FileSystemError.AccessDenied"/>: also when the entry belongs to another user.
+    /// </exception>
     Task SetPermissions(UnixPermissions permissions, CancellationToken cancellationToken = default);
 
     /// <summary>Replaces the attributes of the entry, following symbolic links.</summary>
@@ -49,6 +62,11 @@ public interface IFileSystemEntry
     /// On Unix, <see cref="FileSystemAttributes.ReadOnly"/> takes the permission to write away from everybody, and its
     /// absence gives it back to the owner. What is hidden because of its name stays so.
     /// </remarks>
+    /// <exception cref="FileSystemException">
+    /// <see cref="FileSystemError.NotFound"/>, <see cref="FileSystemError.IsADirectory"/> or
+    /// <see cref="FileSystemError.NotADirectory"/>: there is no such entry. <see cref="FileSystemError.NotSupported"/>: one of the
+    /// attributes does not exist here, and nothing was changed.
+    /// </exception>
     Task SetAttributes(FileSystemAttributes attributes, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -60,6 +78,10 @@ public interface IFileSystemEntry
     /// </param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <remarks>Windows only allows this to administrators, unless the developer mode is enabled.</remarks>
+    /// <exception cref="FileSystemException">
+    /// <see cref="FileSystemError.AlreadyExists"/>: there is something, even if it is a link that leads nowhere.
+    /// <see cref="FileSystemError.NotFound"/>: the directory that should contain the link does not exist.
+    /// </exception>
     Task CreateSymbolicLink(string target, CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -5,7 +5,7 @@ namespace FileSystemNeo.Entries;
 
 internal abstract class NeoEntry(BaseFileSystem fileSystem, string path) : IFileSystemEntry
 {
-    protected BaseFileSystem FileSystem { get; } = fileSystem;
+    internal BaseFileSystem FileSystem { get; } = fileSystem;
 
     public string Path { get; } = path;
 

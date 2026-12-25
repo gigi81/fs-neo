@@ -1,4 +1,7 @@
+#pragma warning disable IDE0130 // The folder is only for tidiness, not part of the namespace.
+// ReSharper disable once CheckNamespace
 namespace FileSystemNeo.Abstractions;
+#pragma warning restore IDE0130
 
 /// <summary>What to look for when listing a directory. By default, everything directly inside it.</summary>
 public sealed record ListOptions

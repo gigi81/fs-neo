@@ -111,7 +111,7 @@ public sealed partial class LinuxFileSystem : UnixFileSystem
     }
 
     private protected override long CopyInsideOS(
-        DescriptorHandle source, DescriptorHandle destination, CancellationToken cancellationToken)
+        DescriptorHandle source, DescriptorHandle destination, Action<long>? progress, CancellationToken cancellationToken)
     {
         // Nothing can interrupt a call, so this is how much is copied before noticing a cancellation.
         const int ChunkSize = 16 * 1024 * 1024;
@@ -128,6 +128,7 @@ public sealed partial class LinuxFileSystem : UnixFileSystem
                 if (count > 0)
                 {
                     offset += count;
+                    progress?.Invoke(offset);
                 }
                 else if (count == 0 || Marshal.GetLastPInvokeError() != Errno.EINTR)
                 {

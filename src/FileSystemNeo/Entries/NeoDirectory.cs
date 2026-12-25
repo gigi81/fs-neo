@@ -17,6 +17,9 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
 
     private static readonly ListOptions Everything = new();
 
+    private static readonly DirectoryCopyOptions DefaultCopy = new();
+    private static readonly MoveOptions DefaultMove = new();
+
     protected override bool IsDirectory => true;
 
     public IFile File(string path) => new NeoFile(FileSystem, GetPathInside(path));
@@ -47,16 +50,29 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
         return FileSystem.Run(() => FileSystem.DeleteDirectory(Path, recursive, cancellationToken), cancellationToken);
     }
 
-    public Task MoveTo(IDirectory destination, CancellationToken cancellationToken = default)
+    public Task CopyTo(
+        IDirectory destination, DirectoryCopyOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(destination);
-        ThrowIfRoot();
-        if (destination is not NeoDirectory directory || !FileSystem.HasSameFilesAs(directory.FileSystem))
+        options ??= DefaultCopy;
+        options.Validate();
+        return new TreeCopier(this, destination, options, flush: false, cancellationToken).Copy();
+    }
+
+    public Task MoveTo(IDirectory destination, CancellationToken cancellationToken = default) =>
+        MoveTo(destination, DefaultMove, cancellationToken);
+
+    public Task MoveTo(IDirectory destination, MoveOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Overwrite)
         {
-            throw new NotSupportedException("A directory cannot be moved to a different filesystem.");
+            throw new ArgumentException("A directory is never replaced.", nameof(options));
         }
 
-        return FileSystem.Run(() => Move(destination.Path, cancellationToken), cancellationToken);
+        ThrowIfRoot();
+        return Move(destination, options, cancellationToken);
     }
 
     public ValueTask<long> Size(CancellationToken cancellationToken = default) =>
@@ -185,7 +201,73 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
         }
     }
 
-    private void Move(string destination, CancellationToken cancellationToken)
+    private async Task Move(IDirectory destination, MoveOptions options, CancellationToken cancellationToken)
+    {
+        if (destination is NeoDirectory native && FileSystem.HasSameFilesAs(native.FileSystem))
+        {
+            if (await FileSystem.Run(() => TryRename(destination.Path, options.AllowCopy), cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+        else if (!options.AllowCopy)
+        {
+            throw BaseFileSystem.DifferentVolume(destination.Path);
+        }
+
+        // These errors would come anyway, but only after copying everything.
+        if (destination.Parent is not { } parent
+            || await destination.Exists(cancellationToken).ConfigureAwait(false)
+            || await parent.File(destination.Name).Exists(cancellationToken).ConfigureAwait(false))
+        {
+            throw BaseFileSystem.AlreadyExists(destination.Path);
+        }
+
+        if (!await parent.Exists(cancellationToken).ConfigureAwait(false))
+        {
+            throw BaseFileSystem.NotFound(destination.Path);
+        }
+
+        if (await GetLinkTarget(cancellationToken).ConfigureAwait(false) is { } target)
+        {
+            await destination.CreateSymbolicLink(target, cancellationToken).ConfigureAwait(false);
+            await Delete(cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            return;
+        }
+
+        var temporary = parent.SubDirectory(BaseFileSystem.CreateTemporaryName());
+        try
+        {
+            var copy = new DirectoryCopyOptions { Progress = options.Progress, MeasureFirst = options.MeasureFirst };
+            await new TreeCopier(this, temporary, copy, flush: true, cancellationToken).Copy().ConfigureAwait(false);
+            await temporary.MoveTo(destination, new MoveOptions { AllowCopy = false }, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                await temporary.Delete(recursive: true, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (FileSystemException)
+            {
+                // What matters is the first error.
+            }
+
+            throw;
+        }
+
+        if (parent is NeoDirectory { FileSystem: var other })
+        {
+            await other.Run(() => other.FlushDirectory(parent.Path), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // Too late to cancel: it would only leave a part of the directory in both places.
+        await Delete(recursive: true, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>Renames the directory.</summary>
+    /// <returns>Whether that was possible. If not, copying is.</returns>
+    private bool TryRename(string destination, bool allowCopy)
     {
         if (FileSystem.Stat(Path, followLinks: true) is not { } stat)
         {
@@ -202,7 +284,22 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
             throw BaseFileSystem.AlreadyExists(destination);
         }
 
-        FileSystem.Move(Path, destination, isDirectory: true, overwrite: false, cancellationToken);
+        try
+        {
+            FileSystem.Move(Path, destination, isDirectory: true, overwrite: false);
+            return true;
+        }
+        catch (FileSystemException e) when (e.Error == FileSystemError.DifferentVolume && allowCopy)
+        {
+            return false;
+        }
+        catch (FileSystemException e) when (
+            e.Error is not (FileSystemError.AlreadyExists or FileSystemError.NotFound or FileSystemError.DifferentVolume)
+            && FileSystem.Contains(Path, destination))
+        {
+            // Each OS describes this in its own way, none of them clear.
+            throw BaseFileSystem.InsideItself(destination);
+        }
     }
 
     private long MeasureSize(CancellationToken cancellationToken)

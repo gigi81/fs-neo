@@ -9,6 +9,9 @@ internal abstract class NativeFile : IDisposable, IAsyncDisposable
 
     public abstract void SetLength(long length);
 
+    /// <summary>Waits until everything that was written, by anybody, is on the disk.</summary>
+    public abstract void FlushToDisk();
+
     public abstract int Read(Span<byte> buffer, long offset);
 
     public abstract void Write(ReadOnlySpan<byte> buffer, long offset);

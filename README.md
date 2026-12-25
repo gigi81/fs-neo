@@ -39,6 +39,7 @@ await file.WriteAllText("Hello");
 Console.WriteLine(await file.ReadAllText());
 
 await file.CopyTo(notes.File("copy.txt"), overwrite: true);
+await file.WriteAllTextAtomic("Either this or the old text, even if the machine crashes");
 Console.WriteLine((await file.GetInfo()).LastModified);
 ```
 
@@ -50,6 +51,20 @@ await foreach (var (entry, info) in notes.GetEntriesWithInfo(options))
 {
     Console.WriteLine($"{notes.GetRelativePath(entry)}: {info.Size} bytes");
 }
+```
+
+### Copying and moving directories
+
+```csharp
+await notes.CopyTo(fileSystem.DirectoryFromPath("backup"), new DirectoryCopyOptions
+{
+    IfExists = ExistingFileAction.OverwriteOlder,
+    Filter = entry => entry.Name != ".git",
+    Progress = new Progress<CopyProgress>(p => Console.WriteLine($"{p.Fraction:P0} {p.Entry.Name}")),
+    MeasureFirst = true, // Only needed for the percentage: it searches the whole directory before copying.
+});
+
+await notes.MoveTo(fileSystem.DirectoryFromPath("/mnt/other-disk/notes"));
 ```
 
 ### Streams and random access
@@ -109,9 +124,12 @@ services.AddOverlayFileSystem();  // or the disk, without changing it
 
 ## How it behaves
 
-The behavior follows the one of .NET: for example, `OpenWrite` keeps the content of an existing file, and deleting a file that does
-not exist does nothing. Some things to know:
+**[docs/BEHAVIOR.md](https://github.com/gigi81/fs-neo/blob/main/docs/BEHAVIOR.md) describes every operation in detail:** which ones are
+atomic, what is left after a failure, what is copied, and how the systems differ. Some things to know:
 
+- **Copying over a file is not atomic**, and neither is `WriteAllText`: if they fail, the old content is lost. There are atomic versions of
+  both.
+- **Moving is atomic on the same volume.** To another one, the source is only deleted once the destination is complete and on the disk.
 - **Asynchronous I/O:** on Windows, reads and writes use overlapped I/O and block no thread. Everything else, and all of it on Linux and
   macOS, runs on the thread pool, as those systems have no good alternative.
 - **`ValueTask`s must be awaited only once**, as always. The objects behind them are used again.

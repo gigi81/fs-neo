@@ -24,6 +24,10 @@ public sealed partial class MacFileSystem
         [LibraryImport(Libc.Library, EntryPoint = "fcntl", SetLastError = true)]
         public static partial int ControlX64(SafeHandle fd, int command, ref PreallocationRequest argument);
 
+        /// <summary>For the commands without an argument, which are not affected by any of that.</summary>
+        [LibraryImport(Libc.Library, EntryPoint = "fcntl", SetLastError = true)]
+        public static partial int Control(SafeHandle fd, int command);
+
         [LibraryImport(Libc.Library, EntryPoint = "chflags", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
         public static partial int SetFlags(string path, uint flags);
 

@@ -1,4 +1,7 @@
+#pragma warning disable IDE0130 // The folder is only for tidiness, not part of the namespace.
+// ReSharper disable once CheckNamespace
 namespace FileSystemNeo.Abstractions;
+#pragma warning restore IDE0130
 
 /// <summary>Platform-independent reasons for a failure.</summary>
 public enum FileSystemError
@@ -38,6 +41,9 @@ public enum FileSystemError
 
     /// <summary>The source and destination are on different volumes.</summary>
     DifferentVolume,
+
+    /// <summary>The destination is inside the directory to move or copy.</summary>
+    InsideItself,
 
     /// <summary>The filesystem does not support the operation.</summary>
     NotSupported,

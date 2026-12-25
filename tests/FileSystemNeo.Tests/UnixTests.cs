@@ -91,6 +91,30 @@ public class UnixTests() : FileSystemTest(FileSystemKind.Native)
     }
 
     [Test]
+    public async Task MoveTo_works_on_other_names_of_the_same_file()
+    {
+        await Shell("mkdir dir && printf 123 > a && ln a b && ln a dir/A && ln -s . here");
+        await Temp.File("a").MoveTo(Temp.File("here/a"), overwrite: true); // Just another way to say the same.
+        (await Temp.File("a").Exists()).Should().BeTrue();
+        await Temp.File("a").MoveTo(Temp.File("b"), overwrite: true);
+        (await Temp.File("a").Exists()).Should().BeFalse();
+        (await Read(Temp.File("b"))).Should().Be("123");
+        await Temp.File("dir/A").MoveTo(Temp.File("A"), overwrite: true);
+        (await Read(Temp.File("A"))).Should().Be("123");
+    }
+
+    [Test]
+    public async Task Atomic_replacements_keep_the_permissions_and_the_target_of_links()
+    {
+        await Shell("printf old > file && chmod 640 file && ln -s file link");
+        await Temp.File("file").WriteAllTextAtomic("new");
+        (await Mode("file")).Should().Be("640");
+        await Temp.File("link").WriteAllTextAtomic("newer");
+        (await Read(Temp.File("file"))).Should().Be("new");
+        (await Temp.File("link").GetLinkTarget()).Should().BeNull();
+    }
+
+    [Test]
     public async Task Inaccessible_files_do_not_exist()
     {
         Skip.When(await Shell("id -u") == "0", "Root can access everything.");

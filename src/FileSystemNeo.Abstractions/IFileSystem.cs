@@ -15,7 +15,12 @@ namespace FileSystemNeo.Abstractions;
 /// <item>Operations that inherently perform I/O return <see cref="Task"/>.</item>
 /// <item>Sequences return <see cref="IAsyncEnumerable{T}"/> directly; no work is done until they are enumerated.</item>
 /// <item>Failures reported by the filesystem are thrown as <see cref="FileSystemException"/>.</item>
-/// <item>Cancellation is cooperative. An operation the OS has already completed is not undone.</item>
+/// <item>Methods check their arguments at once, and throw <see cref="ArgumentException"/> without touching the filesystem.</item>
+/// <item>Cancellation is cooperative. An operation the OS has already completed is not undone, and one that is a single call of the
+/// OS can only be cancelled before it starts.</item>
+/// <item>Everything can be called from many threads at the same time, except for streams.</item>
+/// <item>Checking and then acting is never safe, as others can change things in between: rather than calling
+/// <see cref="IFileSystemEntry.Exists"/> first, do it and handle the failure.</item>
 /// </list>
 /// </remarks>
 public interface IFileSystem
