@@ -5,7 +5,7 @@ using FileSystemNeo.Native;
 namespace FileSystemNeo.Windows;
 
 [SupportedOSPlatform("windows")]
-internal sealed unsafe class WindowsDirectoryReader : DirectoryReader
+internal sealed class WindowsDirectoryReader : DirectoryReader
 {
     private readonly WindowsFileSystem _fileSystem;
     private readonly string _path;
@@ -17,18 +17,13 @@ internal sealed unsafe class WindowsDirectoryReader : DirectoryReader
     {
         _fileSystem = fileSystem;
         _path = path;
-        nint handle;
-        fixed (Kernel32.FindData* data = &_data)
-        {
-            handle = Kernel32.FindFirstFile(
-                WindowsPath.ToNative(WindowsPath.Combine(path, "*")),
-                Kernel32.FindExInfoBasic,
-                data,
-                Kernel32.FindExSearchNameMatch,
-                null,
-                Kernel32.FIND_FIRST_EX_LARGE_FETCH);
-        }
-
+        var handle = Kernel32.FindFirstFile(
+            WindowsPath.ToNative(WindowsPath.Combine(path, "*")),
+            Kernel32.FindExInfoBasic,
+            ref _data,
+            Kernel32.FindExSearchNameMatch,
+            0,
+            Kernel32.FIND_FIRST_EX_LARGE_FETCH);
         if (handle != -1)
         {
             _handle = new FindHandle(handle);
@@ -52,12 +47,8 @@ internal sealed unsafe class WindowsDirectoryReader : DirectoryReader
     {
         while (MoveNext())
         {
-            string name;
-            fixed (ushort* pointer = _data.Name)
-            {
-                name = new string((char*)pointer);
-            }
-
+            var characters = MemoryMarshal.Cast<ushort, char>(_data.Name);
+            var name = new string(characters[..characters.IndexOf('\0')]);
             _hasData = false;
             if (name is "." or "..")
             {
@@ -89,11 +80,7 @@ internal sealed unsafe class WindowsDirectoryReader : DirectoryReader
             return false;
         }
 
-        fixed (Kernel32.FindData* data = &_data)
-        {
-            _hasData = Kernel32.FindNextFile(_handle, data) != 0;
-        }
-
+        _hasData = Kernel32.FindNextFile(_handle, ref _data) != 0;
         if (!_hasData && Marshal.GetLastPInvokeError() is var error and not Win32Error.NoMoreFiles)
         {
             throw _fileSystem.NativeError(error, _path);

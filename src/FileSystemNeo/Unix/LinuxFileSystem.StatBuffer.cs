@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo;
 
-public sealed unsafe partial class LinuxFileSystem
+public sealed partial class LinuxFileSystem
 {
     /// <summary><c>struct statx</c></summary>
     [StructLayout(LayoutKind.Explicit, Size = 256)]

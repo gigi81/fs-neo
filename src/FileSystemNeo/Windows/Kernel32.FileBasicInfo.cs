@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FileSystemNeo.Windows;
 
-internal static unsafe partial class Kernel32
+internal static partial class Kernel32
 {
     /// <summary><c>FILE_BASIC_INFO</c>. When changing it, zero leaves a value as it is.</summary>
     [StructLayout(LayoutKind.Sequential)]

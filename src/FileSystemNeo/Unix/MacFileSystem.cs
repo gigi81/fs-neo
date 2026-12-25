@@ -7,7 +7,7 @@ namespace FileSystemNeo;
 
 /// <summary>The filesystem of macOS.</summary>
 [SupportedOSPlatform("macos")]
-public sealed unsafe partial class MacFileSystem : UnixFileSystem
+public sealed partial class MacFileSystem : UnixFileSystem
 {
     private const uint HiddenFlag = 0x8000; // UF_HIDDEN
 
@@ -53,19 +53,19 @@ public sealed unsafe partial class MacFileSystem : UnixFileSystem
     private protected override int Open(string path, int flags, uint mode) =>
         IsArm64 ? Native.OpenArm64(path, flags, 0, 0, 0, 0, 0, 0, mode) : Native.OpenX64(path, flags, mode);
 
-    private protected override int OpenAt(int directory, byte* name, int flags) => Native.OpenAt(directory, name, flags);
+    private protected override int OpenAt(int directory, ReadOnlySpan<byte> name, int flags) => Native.OpenAt(directory, name, flags);
 
     private protected override bool TryStat(out UnixStat stat, string? path, DescriptorHandle? handle, bool followLinks)
     {
         StatBuffer buffer;
         var result = (path, followLinks, IsArm64) switch
         {
-            (null, _, true) => Native.FStat(handle!, &buffer),
-            (null, _, false) => Native.FStatX64(handle!, &buffer),
-            (_, true, true) => Native.Stat(path, &buffer),
-            (_, true, false) => Native.StatX64(path, &buffer),
-            (_, false, true) => Native.LStat(path, &buffer),
-            (_, false, false) => Native.LStatX64(path, &buffer),
+            (null, _, true) => Native.FStat(handle!, out buffer),
+            (null, _, false) => Native.FStatX64(handle!, out buffer),
+            (_, true, true) => Native.Stat(path, out buffer),
+            (_, true, false) => Native.StatX64(path, out buffer),
+            (_, false, true) => Native.LStat(path, out buffer),
+            (_, false, false) => Native.LStatX64(path, out buffer),
         };
         stat = result != 0
             ? default
@@ -91,7 +91,7 @@ public sealed unsafe partial class MacFileSystem : UnixFileSystem
     internal override void SetAttributes(string path, FileSystemAttributes attributes)
     {
         StatBuffer buffer;
-        if ((IsArm64 ? Native.Stat(path, &buffer) : Native.StatX64(path, &buffer)) != 0)
+        if ((IsArm64 ? Native.Stat(path, out buffer) : Native.StatX64(path, out buffer)) != 0)
         {
             throw NativeError(Marshal.GetLastPInvokeError(), path);
         }
@@ -118,9 +118,9 @@ public sealed unsafe partial class MacFileSystem : UnixFileSystem
             const uint ATTR_CMN_CRTIME = 0x200;
 
             var list = new AttributeList { Count = ATTR_BIT_MAP_COUNT, Common = ATTR_CMN_CRTIME };
-            var value = stackalloc long[2];
+            Span<long> value = stackalloc long[2];
             (value[0], value[1]) = UnixStat.FromTime(time);
-            if (Native.SetAttributeList(path, &list, value, 2 * sizeof(long), 0) != 0)
+            if (Native.SetAttributeList(path, in list, value, 2 * sizeof(long), 0) != 0)
             {
                 throw NativeError(Marshal.GetLastPInvokeError(), path);
             }
@@ -140,27 +140,27 @@ public sealed unsafe partial class MacFileSystem : UnixFileSystem
             PositionMode = F_PEOFPOSMODE,
             Length = size,
         };
-        if (Control(&request) == 0)
+        if (Control(ref request) == 0)
         {
             return 0;
         }
 
         // There may be enough space, just not in one piece.
         request.Flags = F_ALLOCATEALL;
-        return Check(Control(&request));
+        return Check(Control(ref request));
 
-        int Control(void* argument) => IsArm64
-            ? Native.ControlArm64(handle, F_PREALLOCATE, 0, 0, 0, 0, 0, 0, argument)
-            : Native.ControlX64(handle, F_PREALLOCATE, argument);
+        int Control(ref PreallocationRequest argument) => IsArm64
+            ? Native.ControlArm64(handle, F_PREALLOCATE, 0, 0, 0, 0, 0, 0, ref argument)
+            : Native.ControlX64(handle, F_PREALLOCATE, ref argument);
     }
 
     private protected override nint OpenDirectoryStream(int fd) =>
         IsArm64 ? Native.OpenDirectoryStream(fd) : Native.OpenDirectoryStreamX64(fd);
 
-    private protected override bool TryReadDirectory(DirectoryHandle directory, out RawDirectoryEntry entry)
+    private protected override unsafe bool TryReadDirectory(DirectoryHandle directory, out RawDirectoryEntry entry)
     {
         var raw = IsArm64 ? Native.ReadDirectory(directory) : Native.ReadDirectoryX64(directory);
-        entry = raw == null ? default : new RawDirectoryEntry(raw->Name, raw->Type);
+        entry = raw == null ? default : new RawDirectoryEntry(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(&raw->Name), raw->Type);
         return raw != null;
     }
 
