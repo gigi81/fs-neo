@@ -1,4 +1,7 @@
+#pragma warning disable IDE0130 // The folder is only for tidiness, not part of the namespace.
+// ReSharper disable once CheckNamespace
 namespace FileSystemNeo.Abstractions;
+#pragma warning restore IDE0130
 
 /// <summary>How to move a file or directory. By default, anywhere, but without replacing anything.</summary>
 public sealed record MoveOptions
