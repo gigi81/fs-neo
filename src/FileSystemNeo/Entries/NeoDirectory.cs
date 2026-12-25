@@ -47,7 +47,19 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
     public Task Delete(bool recursive = false, CancellationToken cancellationToken = default)
     {
         ThrowIfRoot();
-        return FileSystem.Run(() => FileSystem.DeleteDirectory(Path, recursive, cancellationToken), cancellationToken);
+        return FileSystem.Run(
+            () =>
+            {
+                try
+                {
+                    FileSystem.DeleteDirectory(Path, recursive, cancellationToken);
+                }
+                catch (FileSystemException e) when (e.Error == FileSystemError.NotFound && IsMissingFromParent())
+                {
+                    // Nothing to do, as for files.
+                }
+            },
+            cancellationToken);
     }
 
     public Task CopyTo(
@@ -193,6 +205,11 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
             });
     }
 
+    /// <summary>Whether the parent exists without anything called like this, not even a link that leads nowhere.</summary>
+    private bool IsMissingFromParent() =>
+        FileSystem.Stat(Path, followLinks: false) is null
+        && FileSystem.Stat(FileSystem.GetParentPath(Path)!, followLinks: true)?.Kind == EntryKind.Directory;
+
     private void ThrowIfRoot()
     {
         if (FileSystem.GetParentPath(Path) is null)
@@ -281,7 +298,7 @@ internal class NeoDirectory(BaseFileSystem fileSystem, string path) : NeoEntry(f
 
         if (destination == Path)
         {
-            throw BaseFileSystem.AlreadyExists(destination);
+            return true;
         }
 
         try

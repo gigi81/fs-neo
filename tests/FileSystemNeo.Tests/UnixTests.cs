@@ -78,6 +78,9 @@ public class UnixTests() : FileSystemTest(FileSystemKind.Native)
         await Temp.SubDirectory("link").Delete(recursive);
         await ShouldFail(() => Temp.SubDirectory("file-link").Delete(recursive), FileSystemError.NotADirectory);
         await Temp.File("file-link").Delete();
+        await Shell("ln -s missing dangling");
+        await ShouldFail(() => Temp.SubDirectory("dangling").Delete(recursive), FileSystemError.NotFound);
+        await Temp.File("dangling").Delete();
         (await Read(Temp.SubDirectory("kept").File("file"))).Should().Be("123");
         (await Temp.GetEntries().ToListAsync()).Should().ContainSingle();
     }

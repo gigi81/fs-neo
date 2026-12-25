@@ -31,12 +31,32 @@ public class DirectoryTests(FileSystemKind kind) : FileSystemTest(kind)
     public async Task Missing_directories_are_reported()
     {
         (await Directory.Exists()).Should().BeFalse();
-        await ShouldFail(() => Directory.Delete(), FileSystemError.NotFound);
-        await ShouldFail(() => Directory.Delete(recursive: true), FileSystemError.NotFound);
         await ShouldFail(() => Directory.Size().AsTask(), FileSystemError.NotFound);
         await ShouldFail(() => Directory.GetInfo().AsTask(), FileSystemError.NotFound);
         await ShouldFail(() => Directory.GetFiles().ToListAsync().AsTask(), FileSystemError.NotFound);
         await ShouldFail(() => Directory.MoveTo(Temp.SubDirectory("b")), FileSystemError.NotFound);
+        await ShouldFail(() => Directory.MoveTo(Directory), FileSystemError.NotFound);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Deleting_a_missing_directory_does_nothing_if_the_parent_exists(bool recursive)
+    {
+        await Directory.Delete(recursive);
+        await ShouldFail(() => Temp.SubDirectory("missing/dir").Delete(recursive), FileSystemError.NotFound);
+        await Write(Temp.File("file"), "x");
+        await FluentActions.Awaiting(() => Temp.SubDirectory("file/dir").Delete(recursive)).Should().ThrowAsync<FileSystemException>();
+        (await Temp.GetEntries().CountAsync()).Should().Be(1);
+    }
+
+    [Test]
+    public async Task MoveTo_itself_does_nothing()
+    {
+        await Directory.Create();
+        await Write(Directory.File("file"), "x");
+        await Directory.MoveTo(Directory);
+        (await Read(Directory.File("file"))).Should().Be("x");
     }
 
     [Test]
@@ -136,7 +156,6 @@ public class DirectoryTests(FileSystemKind kind) : FileSystemTest(kind)
         await Directory.Create();
         await Temp.SubDirectory("destination").Create();
         await ShouldFail(() => Directory.MoveTo(Temp.SubDirectory("destination")), FileSystemError.AlreadyExists);
-        await ShouldFail(() => Directory.MoveTo(Directory), FileSystemError.AlreadyExists);
         (await Directory.Exists()).Should().BeTrue();
     }
 

@@ -140,7 +140,7 @@ await file.MoveTo(destination, new MoveOptions { AllowCopy = false });
 
 - Without `overwrite`, a file that appears at the destination at the last moment is not replaced. The OS guarantees that. A few filesystems of
   Linux and macOS cannot, so there an empty file is created first to take the name, and others can see it for an instant.
-- Moving a file to itself does nothing. Moving it over another hard link to the same file removes the first name.
+- Moving a file to itself does nothing, but fails if it does not exist. Moving it over another hard link to the same file removes the first name.
 - Only the case of the name can change, also where the case does not matter.
 - A symbolic link is moved as it is. If its target is a relative path, it may lead elsewhere from the new place.
 - On Linux and macOS, those who have the file open do not notice. On Windows, that makes the move fail.
@@ -219,7 +219,7 @@ The second case is typically a file that is open on Windows, or a directory that
 measures nor reports anything.
 
 - The destination must not exist, not even as an empty directory, and its parent must. A directory is never replaced nor merged: use `CopyTo` for that.
-- Moving it inside itself is `InsideItself`, and moving it to itself is `AlreadyExists`.
+- Moving it to itself does nothing, but fails if it does not exist. Moving it inside itself is `InsideItself`.
 - On Windows, any file or directory open inside makes it fail.
 - On the few filesystems of Linux and macOS that cannot rename without replacing, an *empty* directory created at the destination at the last moment is replaced.
 
@@ -247,8 +247,8 @@ the content, also if your process is killed. With a buffer, that is only true af
 
 - `file.Create()` discards the content of an existing file. `Create(overwrite: false)` fails instead, and works as a lock between processes: only one succeeds.
 - `directory.Create()` creates the missing parents too, and is happy if it exists. It does not tell whether it did.
-- `file.Delete()` does nothing if the file is not there, but fails with `NotFound` if its *directory* is not there.
-- `directory.Delete()` fails with `NotFound` if the directory is not there.
+- `file.Delete()` and `directory.Delete()` do nothing if the entry is not there, but fail with `NotFound` if the directory that should contain it is not there.
+- On Linux and macOS a symbolic link that leads nowhere counts as a file: `directory.Delete()` fails with `NotFound`, and `file.Delete()` deletes it.
 - `directory.Delete(recursive: true)` goes on until the first error, and does not restore what is gone. Links are deleted, never followed. On Linux and macOS
   not even somebody who replaces directories with links while it runs can trick it into leaving the directory. On Windows there is no such protection.
 - `directory.DeleteContent()` does the same but keeps the directory, with its permissions.
@@ -347,7 +347,6 @@ It derives from `IOException`, and it is the only one for the state of the files
 | Moving a directory to another volume | fails | copies and deletes, unless `AllowCopy` is off |
 | Moving a file to another volume | on Linux and macOS, copies directly to the destination: a failure can lose the file being replaced | through a temporary file |
 | Writing atomically | by hand | `WriteAllTextAtomic`, `FileCopyOptions.Atomic` |
+| Deleting a missing directory | fails, while a missing file is fine | is fine for both |
+| Moving a directory to itself | fails, while a file does nothing | does nothing for both |
 | Errors | an exception type for each, different between systems | `FileSystemException.Error` |
-
-The rest was modeled on .NET, including two habits that may surprise: deleting a missing file is fine while deleting a missing directory is not, and moving a file to
-itself does nothing while for a directory it is an error.

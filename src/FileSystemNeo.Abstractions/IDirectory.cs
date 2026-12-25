@@ -46,7 +46,7 @@ public interface IDirectory : IFileSystemEntry
     /// </exception>
     Task Create(CancellationToken cancellationToken = default);
 
-    /// <summary>Deletes the directory. Fails if it does not exist.</summary>
+    /// <summary>Deletes the directory. Does nothing if it does not exist, but fails if its parent does not.</summary>
     /// <param name="recursive">
     /// Whether to delete the content too. Otherwise the directory must be empty. Symbolic links are deleted, never followed.
     /// </param>
@@ -57,7 +57,7 @@ public interface IDirectory : IFileSystemEntry
     /// nobody can make it delete anything elsewhere by replacing a directory with a link while it runs. There is no recycle bin.
     /// </remarks>
     /// <exception cref="FileSystemException">
-    /// <see cref="FileSystemError.NotFound"/>: it does not exist. <see cref="FileSystemError.NotADirectory"/>: it is a file.
+    /// <see cref="FileSystemError.NotFound"/>: the parent does not exist. <see cref="FileSystemError.NotADirectory"/>: it is a file.
     /// <see cref="FileSystemError.DirectoryNotEmpty"/>: it is not empty. <see cref="FileSystemError.InUse"/> or
     /// <see cref="FileSystemError.AccessDenied"/>: something in it cannot be deleted, on Windows also because it is open or has the
     /// attribute <see cref="FileSystemAttributes.ReadOnly"/>.
@@ -114,7 +114,7 @@ public interface IDirectory : IFileSystemEntry
     /// <summary>Moves or renames this directory to <paramref name="destination"/>.</summary>
     /// <param name="destination">
     /// The new location: not the directory that is going to contain this one, but its new path. Its parent must exist, and there must
-    /// be nothing there, not even an empty directory. It can belong to a different <see cref="IFileSystem"/>. This instance keeps
+    /// be nothing there, not even an empty directory. If it is the current path, nothing happens. It can belong to a different <see cref="IFileSystem"/>. This instance keeps
     /// referring to the old location.
     /// </param>
     /// <param name="options">Whether to copy if needed, and who to tell about the progress.</param>
@@ -142,7 +142,7 @@ public interface IDirectory : IFileSystemEntry
     /// <exception cref="FileSystemException">
     /// <see cref="FileSystemError.NotFound"/>: this directory, or the one to contain the destination, does not exist.
     /// <see cref="FileSystemError.NotADirectory"/>: this is a file. <see cref="FileSystemError.AlreadyExists"/>: there is something at
-    /// the destination, or it is this directory. <see cref="FileSystemError.InsideItself"/>: the destination is inside this directory.
+    /// the destination. <see cref="FileSystemError.InsideItself"/>: the destination is inside this directory.
     /// <see cref="FileSystemError.DifferentVolume"/>: only without <see cref="MoveOptions.AllowCopy"/>.
     /// <see cref="FileSystemError.AccessDenied"/> or <see cref="FileSystemError.InUse"/>: on Windows, also when anything in it is open.
     /// </exception>
