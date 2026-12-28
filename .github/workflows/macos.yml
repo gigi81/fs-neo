@@ -1,0 +1,53 @@
+name: macOS
+
+# GitHub does not always have a Mac for us: it looks for one every 5 minutes, and gives up after 15. This is a workflow of its own so
+# that CI does not fail because of that. If no machine comes in time the run is cancelled, which means that macOS was NOT tested.
+# When the tests do run, they can fail as anywhere else.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # to try again whenever there may be more machines
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    uses: ./.github/workflows/build-and-test.yml
+    with:
+      os: macos-latest
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  give-up-waiting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write # to cancel this run. Forks do not get it: there, GitHub gives up by itself.
+    steps:
+      - name: Cancel the run if no machine comes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # A timeout-minutes in the job would not help: it only counts from when a machine is found.
+          status() {
+            gh api "$RUN/attempts/$ATTEMPT/jobs" --jq '.jobs[] | select(.name | startswith("build-and-test")) | .status' || true
+          }
+
+          # Slightly more than 5 minutes, because that is when GitHub tries for the second time.
+          deadline=$((SECONDS + 360))
+          while [ $SECONDS -lt $deadline ]; do
+            case "$(status)" in
+              in_progress|completed) echo "There is a machine."; exit 0 ;;
+            esac
+            sleep 15
+          done
+
+          # Only when sure: an error of the API is no reason to cancel tests that may be running.
+          if [ "$(status)" = queued ]; then
+            echo "::warning title=macOS was not tested::GitHub had no machine for 6 minutes. Run the workflow again to retry."
+            gh api -X POST "$RUN/cancel" || echo "Not allowed to cancel: GitHub is going to do it."
+          fi

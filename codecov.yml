@@ -5,7 +5,10 @@ ignore:
   - "benchmarks/**/*"
 codecov:
   notify:
-    after_n_builds: 3 # One report for each system: until all are in, two of the implementations look untested.
+    after_n_builds: 2 # Linux and Windows. macOS does not always run: until it does, its last report is used.
+flag_management:
+  default_rules:
+    carryforward: true
 coverage:
   status:
     project:
@@ -18,4 +21,4 @@ coverage:
 comment:
   layout: "condensed_header, condensed_files"
   require_changes: true
-  after_n_builds: 3
+  after_n_builds: 2
